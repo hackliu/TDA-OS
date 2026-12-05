@@ -183,5 +183,5 @@ xorriso -as mkisofs \
     -efi-boot-part --efi-boot-image \
     -o "$ISO" build/iso
 ls -lh "$ISO"
-sha256sum "$ISO" | tee "$ISO.sha256"
+( cd dist && sha256sum "$(basename "$ISO")" ) | tee "$ISO.sha256"
 echo "ISO ready: $ROOT/$ISO"
