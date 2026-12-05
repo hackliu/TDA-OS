@@ -1,0 +1,4 @@
+charset=21899
+syllables=419
+pinyin-entries=27286
+frequency-entries=5089

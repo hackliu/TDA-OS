@@ -1,0 +1,741 @@
+# TDA-OS
+
+**Terminal Disable Alert OS / 终端禁用警示操作系统**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/hackliu/TDA-OS)](https://github.com/hackliu/TDA-OS/releases)
+[![Platform](https://img.shields.io/badge/platform-x86__64%20%7C%20BIOS%20%2B%20UEFI-informational)](docs/01-deployment.md)
+
+TDA-OS 是一个面向 **x86_64 禁用/封存终端** 的离线警示操作系统。设备上电后直接进入
+全屏中英文警示页，不提供桌面、终端、文件管理器或网络入口；管理员通过可配置快捷键
+和密码进入管理界面，维护设备归属信息、显示字段、警示 LOGO、快捷键和安全策略。
+配置保存在独立的 FAT32 分区 `TDA-DATA`，重启或断电后保持。
+
+系统还内置“安装到硬盘”功能：可从 ISO/U 盘安装到 SATA、SAS、SCSI、NVMe、USB、
+eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质即可独立启动
+（BIOS 与 UEFI 双模式）。
+
+> **默认管理密码：`cesi@1234`。首次登录后请立即在“安全设置 → 管理密码”中修改。**
+> 这是公开的初始凭据，不应直接用于生产环境。
+
+---
+
+## 目录
+
+- [1. 项目简介与命名](#1-项目简介与命名)
+- [2. 核心功能](#2-核心功能)
+- [3. 界面预览](#3-界面预览)
+- [4. 系统架构与技术选型](#4-系统架构与技术选型)
+- [5. 目录结构](#5-目录结构)
+- [6. 构建环境与依赖](#6-构建环境与依赖)
+- [7. ISO 构建步骤](#7-iso-构建步骤)
+- [8. 启动与固件兼容](#8-启动与固件兼容)
+- [9. 安装到硬盘](#9-安装到硬盘)
+- [10. 管理界面](#10-管理界面)
+- [11. LOGO 规范与替换](#11-logo-规范与替换)
+- [12. 配置与持久化](#12-配置与持久化)
+- [13. VMware 与虚拟化测试](#13-vmware-与虚拟化测试)
+- [14. 下载与校验](#14-下载与校验)
+- [15. 常见问题 FAQ](#15-常见问题-faq)
+- [16. 验收测试清单](#16-验收测试清单)
+- [17. 版本记录](#17-版本记录)
+- [18. 贡献与反馈](#18-贡献与反馈)
+- [19. 许可证与第三方组件](#19-许可证与第三方组件)
+- [20. English Summary](#20-english-summary)
+
+---
+
+## 1. 项目简介与命名
+
+**TDA** = **Terminal Disable Alert**。TDA-OS 的目标不是做通用 Linux 发行版，而是把
+一台“已经停用、待报废、待送检或涉及数据清除”的终端，变成一个无法被普通使用者
+当作工作机使用的受控设备：
+
+- 开机不进入 Windows/Linux 桌面，直接显示“本机已禁用”；
+- 不提供 shell、busybox、包管理器、浏览器或网络协议栈；
+- 设备归属信息（部门、责任人、资产编号、型号、密级、序列号、备注）直接展示；
+- 只有知道管理快捷键和密码的人才能进入管理界面；
+- 支持 GB 46864-2025 数据清除检测场景的**合规声明模式**；
+- 支持安装到内置硬盘并从硬盘独立启动，便于批量部署和退役设备留用。
+
+适用场景：单位资产封存、送检样机、数据清除待检设备、报废前隔离、实验室/机房
+禁用终端。**不适用于**需要日常办公、远程管理、上网或安装第三方软件的场景。
+
+---
+
+## 2. 核心功能
+
+### 2.1 开机警示页
+
+- 上电后数秒内直接进入全屏警示页，无桌面、无终端、无文件管理器；
+- 中英文标题：`本机已禁用` / `This device is disabled`；
+- 设备信息面板：部门、责任人、固定资产编号、设备型号、设备密级、设备序列号、
+  备注；字段可在后台逐项显示/隐藏；
+- 空字段显示 `未填写 / Not provided`；
+- 未连接 `TDA-DATA` 持久化分区时，底部醒目提示修改将在重启后丢失；
+- 1920×1080 设计空间按分辨率等比缩放并留边，适配 1024×768 及以上常见分辨率。
+
+### 2.2 密码保护的管理界面
+
+- 警示页按管理快捷键（默认 **F2**，可在 F1–F12 中修改）进入登录页；
+- 默认密码 **`cesi@1234`**，首次登录后必须修改；
+- 密码使用随机盐 + PBKDF2-HMAC-SHA256（120000 次迭代）保存，不保存明文；
+- 登录失败次数、临时锁定、自动锁定时间均可配置；
+- 管理界面包含：设备信息、安全设置、显示与 LOGO、操作日志、关于；
+- 键盘操作：`↑↓` 选择、`Enter` 编辑/确认、`Tab` 切换页面、`Esc` 返回；
+- 内置拼音输入法，支持中英文混排与多音节候选。
+
+### 2.3 LOGO 与 GB 声明模式
+
+三个内置 LOGO：
+
+| 选择 | 警示页行为 |
+| --- | --- |
+| `Logo.png`（默认） | 完整警示页：LOGO、标题、设备信息、底部提示 |
+| `GB.png` | **合规声明模式**：只显示 GB LOGO 和 GB 46864-2025 声明，其他文字全部隐藏 |
+| `Login.png` | 警示页使用 `Login.png`，恢复完整警示内容 |
+
+- 选择 `GB.png` 时，LOGO 下方仅显示：
+  `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
+- GB 模式下管理快捷键仍然有效，但页面上不显示任何快捷键提示；
+- 登录页 Logo **始终**使用 `Login.png`，不受警示页选择影响；
+- 选择器显示 `● 当前 / Active` 和实时预览；切换立即生效，重启后保持；
+- 内置图损坏、自定义图无法解码或配置异常时回退到 `Logo.png` 完整模式。
+
+### 2.4 “关于”页佐证信息
+
+“关于”页提供只读佐证信息：
+
+- 标签：`佐证信息 / Evidence`
+- 内容：`刘大硕 BI1IHA`
+- 标识：`只读 / Read-only`，不可编辑、不参与保存和校验。
+
+### 2.5 安装到硬盘
+
+- 从 ISO/U 盘启动 → F2 登录 → “关于 → 安装到硬盘”；
+- 自动枚举可安装磁盘，显示设备名、型号、容量、接口类型、分区表、现有分区；
+- 支持 `R` 刷新；启动 ISO/U 盘、当前运行盘、已挂载盘默认排除；
+- 目标磁盘需二次确认并输入 `YES` 才开始；
+- 写入 GPT、BIOS boot 分区、EFI System Partition、`TDA-DATA` 数据分区；
+- 安装日志显示在界面，并保存到 `TDA-DATA:/tda/install.log`；
+- 失败时给出具体原因（打开失败、写入失败、分区节点未出现、EFI 写入失败等）；
+- 安装完成后可移除 ISO/U 盘，从目标硬盘独立启动（BIOS/UEFI 均可）；
+- 管理界面修改的配置在硬盘安装后继续持久化。
+
+### 2.6 其他
+
+- 操作日志：登录、失败、锁定、保存、密码修改、LOGO 切换、重启、安装；
+- 自动锁定：管理界面无操作到时返回警示页；
+- 恢复出厂设置：删除 `TDA-DATA:/tda/config.ini` 后重启；
+- 无网络、无 shell、无包管理器、无远程管理接口。
+
+---
+
+## 3. 界面预览
+
+### 默认警示页
+
+![默认警示页](docs/images/warning-default.png)
+
+### GB 46864-2025 合规声明模式
+
+![GB 声明模式](docs/images/warning-gb.png)
+
+### 管理登录页（固定 Login.png）
+
+![管理登录页](docs/images/login.png)
+
+### 设备信息管理
+
+![设备信息管理](docs/images/admin-device.png)
+
+### 关于页与只读佐证信息
+
+![关于页](docs/images/admin-about.png)
+
+---
+
+## 4. 系统架构与技术选型
+
+TDA-OS 不使用通用发行版的用户空间，而是把“启动 → 警示页”压缩到最小链路：
+
+```text
+UEFI 固件 / Legacy BIOS
+        │
+        ▼
+GRUB 2（BIOS core / BOOTX64.EFI；菜单隐藏，timeout=0）
+        │
+        ▼
+Linux 内核（vmlinuz，initramfs）
+        │
+        ▼
+/init（静态 C 程序，PID 1）
+        ├── 加载存储/输入/显示必需内核模块
+        ├── 查找并挂载 FAT32 卷标 TDA-DATA 到 /data
+        ├── 启动 /app/tda-ui（静态 C 帧缓冲 UI）
+        └── 需要时启动 /app/tda-install（硬盘安装器）
+```
+
+| 层 | 选型 | 说明 |
+| --- | --- | --- |
+| 引导 | GRUB 2 | 同一 ISO 同时提供 BIOS El Torito 与 UEFI EFI 镜像 |
+| 内核 | Ubuntu x86_64 内核 | 仅打包启动所需模块，无外部根文件系统 |
+| PID 1 | 静态 C | 负责挂载、模块加载、UI/安装器生命周期、重启 |
+| UI | 静态 C + 帧缓冲 | 无 X/Wayland、无 GTK/Qt、无浏览器 |
+| 字体 | FreeType + Noto Sans CJK 子集 | 中英文混排；内置拼音输入 |
+| 图片 | stb_image + PNG | 三个内置 LOGO 与自定义 PNG/JPG/BMP |
+| 持久化 | FAT32，卷标 `TDA-DATA` | 配置、密码哈希、日志、LOGO |
+| 安装器 | 静态 C | sysfs 磁盘枚举、GPT、FAT32、GRUB core、ESP 写入 |
+| 构建 | Make + shell + Python | ISO 混合引导、initramfs、模块收集、资产生成 |
+
+设计取舍：
+
+- **不引入 shell/busybox**：减少可被普通使用者利用的入口，也减小镜像；
+- **不加载网卡驱动、不配置网络**：避免远程攻击面和数据外传；
+- **直接使用固件帧缓冲**：兼容 BIOS `vesafb`/`simpledrm` 与 UEFI `efifb`，
+  不依赖 GPU 驱动；
+- **配置放在独立 FAT32 分区**：Windows/Linux 均可读写，便于备份和批量部署；
+- **安装器写双引导**：同一块硬盘在 BIOS 与 UEFI 下都能启动。
+
+---
+
+## 5. 目录结构
+
+```text
+.
+├── Makefile                    # 构建入口：UI、安装器、init、模块、ISO
+├── README.md
+├── LICENSE                     # MIT
+├── LICENSE-NOTICE.md           # 第三方组件与许可证
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+├── config/
+│   ├── config.ini.example      # 配置模板（不含 pw_*）
+│   └── README.md
+├── src/
+│   ├── init.c                  # PID 1：挂载、模块、UI/安装器生命周期
+│   ├── config.c/.h             # 配置解析、校验、PBKDF2
+│   ├── storage.c/.h            # TDA-DATA 查找/挂载、日志、原子写
+│   ├── gfx.c/.h                # 帧缓冲、缩放、Alpha 混合
+│   ├── font.c/.h               # FreeType、字体子集、排版
+│   ├── image.c/.h              # stb_image RGBA 加载
+│   ├── input.c/.h              # 键盘/PS2/USB HID
+│   ├── ime.c/.h                # 拼音输入
+│   ├── ui.c/.h                 # 警示页、登录、管理界面
+│   ├── install.c               # 硬盘安装器（磁盘枚举/GPT/FAT32/ESP）
+│   ├── util.c/.h               # 文件、字符串、进程辅助
+│   └── sha256.c/.h
+├── assets/
+│   ├── Logo.png                # 默认警示 LOGO
+│   ├── GB.png                  # GB 46864 声明 LOGO
+│   ├── Login.png               # 登录页固定 LOGO
+│   ├── TdaSans.otf             # Noto Sans CJK SC 子集
+│   ├── pinyin.bin              # 拼音候选表
+│   └── source/                 # SVG / 4096px 母版 / 导出规范
+├── scripts/
+│   ├── build_iso.sh            # 混合 BIOS+UEFI ISO
+│   ├── gen_modules.sh          # 收集内核模块
+│   ├── gen_defaults.py         # 构建时生成默认密码哈希
+│   ├── gen_assets.py           # 字体子集/拼音/旧版资源
+│   ├── gen_logo_assets.py      # LOGO 矢量源 → PNG 导出
+│   └── check_build_deps.sh
+├── deploy/
+│   └── deploy-usb.sh           # 写 U 盘 + 创建 TDA-DATA 分区
+├── docs/
+│   ├── 01-deployment.md
+│   ├── 02-admin-guide.md
+│   ├── 03-config-and-logo.md
+│   ├── 04-bios-uefi-verification.md
+│   ├── 05-security-and-design.md
+│   ├── 06-install-to-disk.md
+│   └── images/                 # README 截图
+└── third_party/                # stb_image、拼音数据、字体许可证
+```
+
+> `build/`、`dist/`、`tools/root/` 是构建产物或本地工具链，已在 `.gitignore`
+> 中排除；发布 ISO 作为 GitHub Release 资产单独提供。
+
+---
+
+## 6. 构建环境与依赖
+
+### 6.1 硬件/系统
+
+- x86_64 Linux 构建机（Ubuntu 22.04/24.04 推荐）；
+- 至少 2 GB 内存、5 GB 空闲磁盘；
+- 构建机内核版本建议与目标内核一致，以便 `modprobe --show-depends` 收集模块。
+
+### 6.2 软件依赖
+
+```bash
+sudo apt update
+sudo apt install build-essential pkg-config libfreetype6-dev libpng-dev \
+  zlib1g-dev libbrotli-dev python3 python3-pil grub-pc-bin \
+  grub-efi-amd64-bin xorriso mtools dosfstools gdisk cpio gzip zstd kmod \
+  linux-image-$(uname -r)
+```
+
+可选（仅重新生成 LOGO/字体/拼音资产时需要）：
+
+```bash
+# LOGO 矢量渲染
+pip install --target /tmp/logo_tools cairosvg
+# 其余：numpy、scipy、fontTools、Pillow
+```
+
+运行依赖检查：
+
+```bash
+scripts/check_build_deps.sh
+```
+
+构建脚本默认使用 `$(uname -r)` 对应的 `/boot/vmlinuz-*`，也可以：
+
+```bash
+make iso KVER=7.0.0-44-generic
+```
+
+如果本机没有对应内核镜像，可把 `vmlinuz-<KVER>` 放到
+`tools/root/boot/`（该目录被 `.gitignore` 排除，不进入仓库）。
+
+### 6.3 说明
+
+- 构建脚本会收集 `usbhid hid_generic usb-storage uas ahci ata_piix nvme vmd
+  mmc_block sdhci sdhci_pci virtio_blk virtio_scsi virtio_pci vmw_pvscsi
+  mptspi mptsas mpt3sas mpt2sas megaraid_sas hpsa aacraid sym53c8xx isci
+  pm80xx mvsas` 及其依赖模块；
+- 默认密码的盐/哈希在构建时由 `scripts/gen_defaults.py` 随机生成；
+- `DEV=1` 会增加串口内核日志和调试分支；发布 ISO 必须使用 `DEV=0`。
+
+---
+
+## 7. ISO 构建步骤
+
+```bash
+git clone https://github.com/hackliu/TDA-OS.git
+cd TDA-OS
+
+# 1. 检查依赖
+scripts/check_build_deps.sh
+
+# 2. 构建（默认自动 clean，DEV=0）
+make iso DEV=0
+
+# 3. 产物
+ls -lh dist/tda-os-1.0.0-x86_64.iso
+sha256sum -c dist/tda-os-1.0.0-x86_64.iso.sha256
+```
+
+构建过程：
+
+1. 生成 `build/gen/defaults.h`（默认密码哈希）；
+2. 编译 `tda-ui`、`tda-install`、`init`；
+3. 收集内核模块并解压到 `build/modules/`；
+4. 生成 initramfs（含 `/app`、`/install`、`/modules`）；
+5. 生成 GRUB BIOS core、UEFI `BOOTX64.EFI`、ESP 镜像；
+6. 用 `xorriso` 生成 BIOS El Torito + UEFI 混合 ISO，卷标 `TDAOS`。
+
+只编译不生成 ISO：
+
+```bash
+make app install init modules
+```
+
+---
+
+## 8. 启动与固件兼容
+
+### 8.1 BIOS / Legacy
+
+- ISO 带 BIOS El Torito 引导记录，可直接刻录 CD/DVD、写入 U 盘或挂载虚拟光驱；
+- GRUB 菜单隐藏（`timeout=0`），正常情况下直接进入警示页；
+- 安装到硬盘后，p1（BIOS boot，EF02）保存 GRUB core，支持 Legacy/CSM 启动。
+
+### 8.2 UEFI
+
+- ISO 带 FAT16 EFI 镜像和 `EFI/BOOT/BOOTX64.EFI`；
+- 安装到硬盘后，p2（EF00，FAT32，卷标 `TDA-EFI`）保存 `BOOTX64.EFI`、
+  内核、initramfs 和 GRUB 配置；
+- 同一块硬盘同时保留 BIOS 与 UEFI 引导，可在固件中切换。
+
+### 8.3 Secure Boot
+
+镜像中的 GRUB 与内核**未签名**。Secure Boot 开启时，固件会拒绝启动。两种处置：
+
+1. **推荐**：在固件中关闭 Secure Boot / 启用 CSM（如设备允许）；
+2. 使用组织自己的 UEFI 密钥对 GRUB 与内核重新签名，并按单位安全策略注册。
+
+详见 [docs/01-deployment.md](docs/01-deployment.md)。
+
+### 8.4 启动介质
+
+| 介质 | 持久化 | 说明 |
+| --- | --- | --- |
+| U 盘（`deploy-usb.sh`） | 是 | 自动创建 `TDA-DATA` FAT32 分区 |
+| U 盘（仅 DD 写入 ISO） | 否 | 无 `TDA-DATA`，进入内存模式 |
+| CD/DVD | 否 | 只读；可在硬盘/另一 U 盘创建 `TDA-DATA` |
+| 虚拟光驱 | 否 | 可用额外虚拟磁盘提供 `TDA-DATA` |
+| 安装到硬盘 | 是 | 目标盘 p3 自动创建 `TDA-DATA` |
+
+---
+
+## 9. 安装到硬盘
+
+### 9.1 前置条件
+
+- 目标磁盘至少 512 MB；建议 ≥ 8 GB；
+- 目标磁盘上的所有分区和数据会被**彻底擦除**；
+- 支持 SATA/AHCI、SAS/SCSI、NVMe、USB、eMMC、virtio、VMware PVSCSI、
+  LSI Logic、MegaRAID、HP Smart Array 等常见控制器；
+- 启动 ISO/U 盘和当前运行盘不会出现在可安装列表中。
+
+### 9.2 操作步骤
+
+1. 从 ISO/U 盘启动，按 `F2`，输入默认密码 `cesi@1234`；
+2. `Tab` 到“关于”，选择“安装到硬盘 / Install to disk”；
+3. 在磁盘列表中选择目标盘（`↑↓`），必要时按 `R` 刷新；
+4. 核对型号、容量、接口、分区信息；按 `Enter` 进入确认页；
+5. 阅读数据清除警告，输入 `YES` 开始；
+6. 等待分区、格式化、GRUB/ESP 写入完成；界面显示日志路径；
+7. 关机/重启，移除 ISO/U 盘；
+8. 在固件启动项中选择硬盘（BIOS 或 UEFI），应直接进入警示页；
+9. 首次硬盘启动会在 p3 创建默认配置；后续管理修改持久保存在 p3。
+
+### 9.3 分区结构
+
+| 分区 | 大小 | 类型 | 内容 |
+| --- | --- | --- | --- |
+| p1 | 1 MiB | BIOS boot（EF02） | GRUB `core.img` |
+| p2 | 128 MiB | EFI System（EF00，FAT32，`TDA-EFI`） | `BOOTX64.EFI`、内核、initramfs、GRUB 配置 |
+| p3 | 最多 2 GiB | Basic Data（FAT32，`TDA-DATA`） | `/tda/config.ini`、日志、LOGO |
+
+安装日志：
+
+- 无持久化介质：`/run/tda/install.log`
+- 有 `TDA-DATA`：`/data/tda/install.log`
+- 安装成功：`TDA-DATA:/tda/install.log`
+
+### 9.4 重装、升级与数据清除
+
+- 安装会重新创建 GPT 和全部分区，**原 p3 中的设备信息、密码、日志、LOGO
+  会丢失**；
+- 仅升级引导/内核时，保留 p3 不动即可保留配置；
+- 仅清除 TDA 数据：删除 p3 中的 `/tda/` 目录，不要删除整个分区；
+- 详细策略见 [docs/06-install-to-disk.md](docs/06-install-to-disk.md)。
+
+---
+
+## 10. 管理界面
+
+| 页面 | 内容 |
+| --- | --- |
+| 设备信息 | 部门、责任人、固定资产编号、设备型号、设备密级、序列号、备注 |
+| 安全设置 | 修改密码、管理快捷键、自动锁定、失败次数、锁定时长 |
+| 显示与 LOGO | 七个字段显示/隐藏、三个内置 LOGO、自定义 LOGO、预览 |
+| 操作日志 | `/data/tda/admin.log`，支持滚动/翻页 |
+| 关于 | 版本、构建日期、分辨率、存储状态、键盘、运行时长、快捷键、只读佐证信息、重启/安装/返回 |
+
+默认值：
+
+| 项目 | 默认值 |
+| --- | --- |
+| 管理快捷键 | `F2`（F1–F12 可改） |
+| 管理密码 | `cesi@1234`（至少 8 位） |
+| 自动锁定 | 120 秒 |
+| 登录失败上限 / 锁定时长 | 5 次 / 60 秒 |
+| 持久化卷标 | `TDA-DATA`（FAT32） |
+
+> **安全提示**：`cesi@1234` 是公开的初始密码。首次登录后立即修改；忘记密码时
+> 只能删除 `TDA-DATA:/tda/config.ini` 恢复出厂设置，系统没有后门密码。
+
+---
+
+## 11. LOGO 规范与替换
+
+### 11.1 内置 LOGO
+
+| 文件 | 用途 | 导出尺寸 |
+| --- | --- | --- |
+| `Logo.png` | 默认警示页 | 1724×2048 RGBA |
+| `GB.png` | GB 46864 声明模式 | 1997×2048 RGBA |
+| `Login.png` | 登录页固定；也可用于警示页 | 2048×1689 RGBA |
+
+统一规格：
+
+- sRGB、8 位 RGBA、透明背景；
+- 长边 2048 像素，四周 4% 透明安全边距；
+- 透明像素按最近不透明像素扩散，避免缩放白边；
+- 页面等比缩放，不拉伸：完整警示页最大 280×220，GB 模式最大 520×470，
+  登录页最大 300×180；
+- 深色/浅色背景下均无白色斑点、白边或压缩噪点。
+
+高分辨率源文件在 [`assets/source/`](assets/source/)：
+
+- `Logo.svg`、`Login.svg`（文字已转曲）；
+- `GB-original.png`、`GB-master.png`；
+- `Logo-master.png`、`Login-master.png`（4096 像素母版）。
+
+### 11.2 管理界面替换
+
+1. 登录 → `Tab` 到“显示与 LOGO” → `↓` 到“警示 LOGO” → `Enter`；
+2. 选择 `Logo.png`、`GB.png`、`Login.png`，或 `/tda/logo/` 中的自定义图片；
+3. `↑↓` 预览，`Enter` 应用，`Esc` 取消；
+4. 选择结果写入 `config.ini`，重启后保持。
+
+自定义图片要求：
+
+- PNG（推荐，支持透明）/ JPEG / BMP；
+- ≤ 4 MB，解码后最大边长 ≤ 4096；
+- 建议长边 1024–2048、透明背景、四周留白；
+- 放入 `TDA-DATA:/tda/logo/` 后重新打开选择器。
+
+### 11.3 构建时替换
+
+```bash
+# 直接替换导出图
+cp your-logo.png assets/Logo.png
+make clean && make iso DEV=0
+
+# 或修改 assets/source/ 后重新生成
+pip install --target /tmp/logo_tools cairosvg
+TDA_LOGO_TOOLS=/tmp/logo_tools python3 -I scripts/gen_logo_assets.py
+make clean && make iso DEV=0
+```
+
+---
+
+## 12. 配置与持久化
+
+`TDA-DATA` 是 FAT32 分区，卷标必须完全等于 `TDA-DATA`（大写、连字符）。系统
+启动时扫描并挂载到 `/data`，配置目录为 `/data/tda/`。
+
+| 文件 | 内容 |
+| --- | --- |
+| `/data/tda/config.ini` | 设备信息、显示开关、安全策略、密码哈希、LOGO 选择 |
+| `/data/tda/admin.log` | 操作日志（超过 512 KB 轮转为 `admin.log.1`） |
+| `/data/tda/logo.png` | 当前自定义警示 LOGO |
+| `/data/tda/logo/` | 自定义 LOGO 候选目录 |
+| `/data/tda/install.log` | 最近一次硬盘安装日志 |
+
+未检测到 `TDA-DATA` 时使用 `/run/tda/` 内存目录，修改在重启/断电后丢失，警示页
+底部会显示持久化不可用提示。
+
+配置模板见 [`config/config.ini.example`](config/config.ini.example)；完整字段说明
+见 [docs/03-config-and-logo.md](docs/03-config-and-logo.md)。
+
+---
+
+## 13. VMware 与虚拟化测试
+
+### 13.1 已完成的等价验证
+
+当前发布在 **QEMU 10.2.1 + SeaBIOS/OVMF** 下完成：
+
+- BIOS 光盘启动、UEFI 光盘启动；
+- BIOS U 盘启动（qemu-xhci + usb-storage）、UEFI U 盘启动（GPT ESP）；
+- 安装器枚举并显示：NVMe、SATA、VMware PVSCSI、LSI SCSI、USB、virtio；
+- 安装到 PVSCSI / SATA 虚拟磁盘，移除 ISO 后从硬盘启动；
+- BIOS + PVSCSI、UEFI + SATA 启动通过；
+- 硬盘安装后配置/LOGO 选择持久化；
+- 1920×1080 与 1280×1023 分辨率下界面完整。
+
+### 13.2 真实 VMware 说明
+
+- 本机没有 VMware Workstation/ESXi，**未在真实 VMware 中完成最终验收**；
+- 安装器已包含 `vmw_pvscsi`、`mptspi`、`mptsas`、`mpt3sas`、`megaRAID` 等模块，
+  并用 QEMU 的 `pvscsi`、`lsi53c895a` 控制器做等价验证；
+- QEMU OVMF **不带 PVSCSI 的 UEFI 驱动**，因此 QEMU 下 UEFI + PVSCSI 无法启动；
+  SATA UEFI 已通过。真实 VMware 固件通常带 PVSCSI UEFI 驱动，仍需现场复核；
+- 建议 VMware 验收使用：SATA 或 NVMe 虚拟磁盘 + BIOS/UEFI 各一次，另加
+  LSI Logic / PVSCSI 的 BIOS 模式各一次。
+
+### 13.3 已知问题
+
+- 物理机 BIOS/UEFI、USB/CD 刻录、Secure Boot 关闭流程尚未在真实硬件验收；
+- 旧版 CESI 命名的 `CESI-DATA`/`/cesi` 数据不会自动迁移到 `TDA-DATA`/`/tda`；
+- 镜像未签名，Secure Boot 开启时拒绝启动；
+- ISO 约 92 MB，包含完整内核与多控制器模块，不适合极小容量介质。
+
+---
+
+## 14. 下载与校验
+
+- Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
+- 资产：
+  - `tda-os-1.0.0-x86_64.iso`
+  - `tda-os-1.0.0-x86_64.iso.sha256`
+
+校验：
+
+```bash
+sha256sum -c tda-os-1.0.0-x86_64.iso.sha256
+```
+
+写入 U 盘（**会清空目标盘**）：
+
+```bash
+sudo dd if=tda-os-1.0.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+```
+
+或使用仓库脚本（自动创建持久化分区）：
+
+```bash
+sudo deploy/deploy-usb.sh /dev/sdX
+```
+
+---
+
+## 15. 常见问题 FAQ
+
+### Q1：默认密码是什么？怎么改？
+
+默认 `cesi@1234`。登录后进入“安全设置 → 管理密码”，输入当前密码和两次新密码。
+密码至少 8 位，使用 PBKDF2 哈希保存。**首次部署后必须修改。**
+
+### Q2：忘记密码怎么办？
+
+系统没有后门密码。挂载 `TDA-DATA` 分区，删除或备份 `tda/config.ini`，重启后
+恢复出厂默认密码和默认设备信息。该操作会丢失全部配置、日志和自定义 LOGO。
+
+### Q3：警示页为什么显示“持久化存储未就绪”？
+
+没有找到卷标为 `TDA-DATA` 的 FAT32 分区。检查：
+
+- 分区是否存在并格式化为 FAT32；
+- 卷标是否完全等于 `TDA-DATA`；
+- 是否被其他系统挂载/占用；
+- 安装到硬盘时 p3 是否被删除或重新格式化。
+
+### Q4：GB 模式下为什么看不到设备信息和标题？
+
+这是设计行为。`GB.png` 模式是合规声明模式，只显示 GB LOGO 和 GB 46864-2025
+声明，避免把设备归属信息混入送检页面。按 `F2` 仍可进入管理界面。
+
+### Q5：Secure Boot 开启无法启动？
+
+镜像未签名。关闭 Secure Boot 或使用单位密钥自行签名 GRUB/内核。详见
+[docs/01-deployment.md](docs/01-deployment.md)。
+
+### Q6：VMware 中看不到虚拟磁盘？
+
+确认虚拟机磁盘控制器为 SATA、NVMe、LSI Logic 或 PVSCSI；不要把启动 ISO 所在的
+虚拟光驱/U 盘当作安装目标。安装器会排除启动介质和当前运行盘。若仍看不到，附
+VMware 版本、控制器类型和 `install.log` 提交 Issue。
+
+### Q7：为什么没有 shell / 网络 / SSH？
+
+这是安全设计。TDA-OS 定位为单用途警示终端，不提供通用操作系统入口。需要远程
+管理、审计或批量运维时，应配合单位现有终端管控/MDM 体系，而不是在本系统内加入
+网络服务。
+
+### Q8：能否在 1024×768 下使用？
+
+可以。界面以 1920×1080 设计空间等比缩放并留边，建议 1024×768 及以上。低于该
+分辨率时文字会变小，不建议用于正式部署。
+
+### Q9：如何升级？
+
+保留 p3（`TDA-DATA`）不动，替换 ISO/引导文件并重新安装 p1/p2；或直接启动新
+ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
+重装会重建 GPT，必须先备份 p3。
+
+### Q10：能否修改开机警示文案？
+
+当前版本的开机警示标题、GB 声明文案和“关于”佐证信息是编译进镜像的，管理界面
+不提供修改入口，以避免被普通使用者篡改。需要定制时修改 `src/ui.c` 并重新构建。
+
+---
+
+## 16. 验收测试清单
+
+当前 v1.0.0 已完成（QEMU）：
+
+- [x] BIOS 光盘启动进入警示页；
+- [x] UEFI 光盘启动进入警示页；
+- [x] BIOS U 盘启动、UEFI U 盘启动；
+- [x] 默认 `Logo.png` 完整警示页；
+- [x] `GB.png` 仅显示 GB LOGO 与 46864-2025 声明；
+- [x] `Login.png` 警示页完整模式；登录页固定 `Login.png`；
+- [x] 三种 LOGO 选择持久化、即时刷新、异常回退；
+- [x] `F2` + `cesi@1234` 进入管理界面；
+- [x] 修改设备信息/密码/快捷键/自动锁定并持久化；
+- [x] “关于”页只读 `刘大硕 BI1IHA`；
+- [x] 安装器枚举 NVMe/SATA/PVSCSI/LSI/USB/virtio；
+- [x] 安装到 PVSCSI/SATA，移除 ISO 后 BIOS/UEFI 从硬盘启动；
+- [x] 安装日志写入 `TDA-DATA:/tda/install.log`；
+- [x] 1920×1080 与 1280×1023 界面完整。
+
+待现场验收：
+
+- [ ] 真实 VMware Workstation/ESXi（SATA/NVMe/LSI/PVSCSI）；
+- [ ] 物理机 BIOS/UEFI、USB/CD 刻录；
+- [ ] Secure Boot 关闭流程或自定义签名；
+- [ ] 目标单位实际磁盘控制器/RAID 卡；
+- [ ] 1024×768 实机显示效果。
+
+完整记录表见 [docs/04-bios-uefi-verification.md](docs/04-bios-uefi-verification.md)。
+
+---
+
+## 17. 版本记录
+
+| 版本 | 日期 | 内容 |
+| --- | --- | --- |
+| v1.0.0 | 2026-12-06 | 首个公开版本：警示页、管理界面、三 LOGO/GB 声明、关于佐证、硬盘安装、BIOS/UEFI |
+
+详细变更见 [CHANGELOG.md](CHANGELOG.md) 和 GitHub Releases。
+
+---
+
+## 18. 贡献与反馈
+
+- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全策略：[SECURITY.md](SECURITY.md)
+- Bug/功能建议：<https://github.com/hackliu/TDA-OS/issues>
+- 安全漏洞：请使用 GitHub Security Advisories 私下报告。
+
+提交前请确认没有真实单位信息、密码、私钥、资产清单或构建产物。
+
+---
+
+## 19. 许可证与第三方组件
+
+- 本项目源代码采用 **MIT License**，见 [LICENSE](LICENSE)。
+- Linux 内核（GPL-2.0）、GRUB 2（GPL-3.0）、FreeType（FTL/GPL-2.0）、
+  libpng/zlib/brotli、Noto Sans CJK（OFL-1.1）、stb_image（Public Domain/MIT）、
+  拼音数据（MIT）等第三方组件声明见 [LICENSE-NOTICE.md](LICENSE-NOTICE.md)。
+- 再分发 ISO 时请保留 `LICENSE-NOTICE.md` 及相应许可证文本，并遵守 GPL 的源码
+  提供义务。
+
+---
+
+## 20. English Summary
+
+**TDA-OS (Terminal Disable Alert OS)** is a minimal, offline x86_64 Linux image for
+disabled or quarantined terminals. It boots directly into a full-screen bilingual
+warning page (`This device is disabled` / `本机已禁用`), shows asset ownership
+fields, and hides desktop, shell, package manager, and network access. A
+keyboard shortcut (default `F2`) plus password (`cesi@1234`, change on first
+login) opens a password-protected administration UI.
+
+Key features:
+
+- Three built-in logos: default `Logo.png`, GB 46864-2025 declaration mode
+  `GB.png` (only the logo and the declaration are shown), and `Login.png`
+  (warning-page full mode and fixed login-page logo).
+- Persistent FAT32 `TDA-DATA` partition for device info, PBKDF2 password hash,
+  logs, and logos.
+- Install-to-disk with GPT, BIOS boot, EFI System Partition, and `TDA-DATA`;
+  supports SATA/SAS/SCSI/NVMe/USB/eMMC/virtio/VMware PVSCSI/LSI/MegaRAID.
+- BIOS/UEFI hybrid ISO; Secure Boot must be disabled or the boot chain signed
+  with organizational keys.
+- MIT-licensed source; third-party notices in `LICENSE-NOTICE.md`.
+
+Tested with QEMU 10.2.1 (SeaBIOS/OVMF). Real VMware and physical-hardware
+acceptance are still recommended; see [docs/06-install-to-disk.md](docs/06-install-to-disk.md)
+and [docs/04-bios-uefi-verification.md](docs/04-bios-uefi-verification.md).
+
+---
+
+**TDA-OS — keep disabled terminals visibly disabled.**

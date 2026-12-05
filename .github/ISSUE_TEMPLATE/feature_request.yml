@@ -1,0 +1,38 @@
+name: Feature request / 功能建议
+description: Suggest a feature or improvement for TDA-OS
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        TDA-OS deliberately avoids shell, network, and desktop services.
+        Proposals must preserve the offline / minimal / locked-down design.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Warning page / UI
+        - LOGO / GB declaration
+        - Administration / security
+        - Installer / disk support
+        - BIOS / UEFI boot
+        - Documentation
+        - Build / tooling

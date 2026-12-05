@@ -1,0 +1,31 @@
+# Build and release output
+/build/
+/dist/
+/tools/root/
+/tools/grub/
+
+# Local task/spec files, not part of the public project
+/job*.md
+
+# Duplicate source copies kept outside assets/
+/Logo.png
+/GB.png
+/Login.png
+
+# Generated/intermediate image files
+/assets/source/*-render.png
+*.iso
+*.img
+*.ppm
+*.o
+*.d
+*.ko
+*.zst
+*.map
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

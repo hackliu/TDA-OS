@@ -1,0 +1,59 @@
+name: Bug report / 缺陷报告
+description: Report a reproducible problem with TDA-OS
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include real passwords, private keys, or sensitive asset data.
+        For security vulnerabilities use the Security tab, not a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: TDA-OS version / ISO SHA-256
+      placeholder: v1.0.0 / <sha256>
+    validations:
+      required: true
+  - type: dropdown
+    id: firmware
+    attributes:
+      label: Firmware / boot mode
+      options:
+        - BIOS / Legacy
+        - UEFI
+        - QEMU BIOS
+        - QEMU UEFI
+        - Not boot related
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware / hypervisor
+      placeholder: e.g. ThinkCentre M90t, VMware Workstation 17, QEMU 10.2
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Exact key sequence, disk layout, config, and commands if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result / logs
+      description: Include /data/tda/admin.log or install.log excerpts if safe.
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here if the issue is visual.
