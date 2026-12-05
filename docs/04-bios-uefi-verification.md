@@ -7,7 +7,7 @@ BIOS + 光盘、UEFI + 光盘、BIOS + U 盘、UEFI + U 盘。
 ## 1. 校验镜像
 
 ```bash
-sha256sum -c dist/tda-os-1.1.1-x86_64.iso.sha256
+sha256sum -c dist/tda-os-1.1.2-x86_64.iso.sha256
 ```
 
 应输出 `OK`。同时记录校验值用于交付验收。
@@ -55,7 +55,7 @@ Number  Start (sector)  End (sector)  Size       Code  Name
 
 ```bash
 qemu-system-x86_64 -m 1024 \
-  -cdrom dist/tda-os-1.1.1-x86_64.iso -boot d
+  -cdrom dist/tda-os-1.1.2-x86_64.iso -boot d
 ```
 
 U 盘模式：
@@ -88,7 +88,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd
 qemu-system-x86_64 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
-  -cdrom dist/tda-os-1.1.1-x86_64.iso -boot order=d
+  -cdrom dist/tda-os-1.1.2-x86_64.iso -boot order=d
 ```
 
 U 盘模式（GPT + ESP）：
@@ -139,7 +139,7 @@ qemu-system-x86_64 -m 1024 \
 9. 登录管理界面修改“部门”，保存后重启，修改仍然存在；
 10. 直接断电再上电，配置不丢失；
 
-## 5.2 快捷键、Caps Lock 与关机验证（v1.1.1）
+## 5.2 快捷键、Caps Lock 与关机验证（v1.1.2）
 
 1. 警示页右下角应显示 `关机 F8 / 重启 F6` 和 `TDA-OS`，且不遮挡标题、
    设备字段和备注；
@@ -156,9 +156,9 @@ qemu-system-x86_64 -m 1024 \
 7. 物理键盘 Caps Lock 指示灯应与状态同步；拔插 USB 键盘后指示灯继承当前状态；
 8. 设备信息编辑中按 `Ctrl+Space` 开启中文输入法，Caps Lock 开启时输入大写
    字母应直接插入 ASCII，不影响小写拼音和候选词选择；
-9. 显示与LOGO 选择 `GB.png`，返回警示页：只显示 GB LOGO 和声明，右下角
-   快捷键提示与 `TDA-OS` 均隐藏；此时按 `F8` 仍能弹出关机确认框，按 `Esc`
-   取消后页面仍只显示 GB 内容；
+9. 显示与LOGO 选择 `GB.png`，返回警示页：只显示 GB LOGO、声明和右下角
+   `关机 F8 / 重启 F6` 提示，`TDA-OS` 系统名称与其他文字均隐藏；此时按 `F8`
+   仍能弹出关机确认框，按 `Esc` 取消后页面仍只显示 GB 内容；
 10. 关于 → 关机：出现二次确认；取消后不执行；确认后应先保存配置再安全关机。
     若固件不支持 ACPI 关机，界面应提示失败原因并写入 `/tda/admin.log`。
 
@@ -178,11 +178,12 @@ qemu-system-x86_64 -m 1024 \
    底部提示）；登录页显示内置 `Login.png`；
 2. 登录后进入“显示与LOGO”，打开警示 LOGO 选择器：确认列出 `Logo.png`、
    `GB.png`、`Login.png` 三项，当前项标有 `● 当前 / Active`，右侧有预览；
-3. 选择 `GB.png`，返回警示页：只显示 GB LOGO 和
-   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`；
-   确认**不显示**“本机已禁用 / This device is disabled”、部门、责任人、
-   固定资产编号、设备型号、序列号、设备密级、备注、底部提示和快捷键提示；
-   按 `F2` 仍能进入密码登录页；
+3. 选择内置 `GB.png`，返回警示页：只显示 GB LOGO、
+   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
+   以及右下角 `关机 F8 / 重启 F6` 提示；确认**不显示**“本机已禁用 /
+   This device is disabled”、部门、责任人、固定资产编号、设备型号、序列号、
+   设备密级、备注、底部提示、系统名称 `TDA-OS` 或其他文字；
+   按 `F2` 仍能进入密码登录页，按 `F8`/`F6` 仍弹出二次确认；
 4. 选择 `Login.png`：警示页 LOGO 变为 `Login.png`，并恢复完整警示内容；
 5. 重启或断电重启：三种选择均保持；切换后返回警示页立即生效；
 6. 再次登录，确认登录页始终为 `Login.png`，不受警示页选择影响；
@@ -226,7 +227,7 @@ qemu-system-x86_64 -m 1024 \
 | 25 | 硬盘安装后修改配置并重启 | 修改持久保存在硬盘 `TDA-DATA` | ☐ |
 | 26 | 安装后断电重启 | 已保存配置不丢失 | ☐ |
 | 27 | 默认警示 LOGO | 显示内置 `Logo.png` 和完整警示内容，比例正确不拉伸 | ☐ |
-| 28 | 选择 `GB.png` | 仅显示 GB LOGO 和 GB 46864-2025 声明，其他警示/设备信息均不显示；F2 仍可用 | ☐ |
+| 28 | 选择内置 `GB.png` | 仅显示 GB LOGO、GB 46864-2025 声明和右下角快捷键提示；其他警示/设备信息、系统名称均不显示；F2/F8/F6 仍可用 | ☐ |
 | 29 | 选择 `Login.png` | 警示页 LOGO 为 `Login.png` 并恢复完整警示内容 | ☐ |
 | 30 | 登录页 LOGO | 始终显示 `Login.png`，不随警示选择变化 | ☐ |
 | 31 | LOGO 持久化/即时刷新/回退 | 切换立即生效，重启保持；图片损坏或配置异常回退 `Logo.png` 完整模式 | ☐ |
@@ -263,10 +264,13 @@ qemu-system-x86_64 -m 1024 \
 - 在 BIOS 与 UEFI 两种固件模式下分别运行安装程序，均可完成安装；
 - 安装程序可识别 NVMe 磁盘（QEMU NVMe 控制器），并成功安装到 NVMe；
   安装后的 NVMe 系统在 UEFI 下启动进入警示页，持久化正常；
-- 警示页默认显示 `Logo.png` 和完整警示内容；管理界面切换 `GB.png` 后仅显示
-  GB LOGO 与 GB 46864-2025 声明，标题、设备字段、底部提示和快捷键提示均消失，
-  但 F2 仍可进入登录页；切换 `Login.png` 后使用该图并恢复完整警示内容；
-  登录页固定显示 `Login.png`；三种选择在 TDA-DATA 重启后保持；
+- 警示页默认显示 `Logo.png` 和完整警示内容；管理界面切换内置 `GB.png` 后仅显示
+  GB LOGO、GB 46864-2025 声明与右下角快捷键提示，标题、设备字段、底部提示和
+  系统名称均消失，但 F2/F8/F6 仍有效；切换 `Login.png` 后使用该图并恢复完整
+  警示内容；登录页固定显示 `Login.png`；三种选择在 TDA-DATA 重启后保持；
+- v1.1.2 复验：GB 声明模式在 BIOS/UEFI 光盘与 DD 等价 1 GiB U 盘镜像下截图
+  逐像素一致；`F8`/`F6` 均弹出 30 秒确认框，`Esc` 取消后返回 GB 页面且不执行；
+  `F2` 正常进入登录页；
 - 警示页 LOGO 选择器列出三个内置项，显示 `● 当前 / Active` 与实时预览，
   切换后立即生效；损坏的自定义图片和非法 `logo_builtin` 均回退到
   `Logo.png` 完整模式；

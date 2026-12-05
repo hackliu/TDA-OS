@@ -6,8 +6,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/tda-os-1.1.1-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
-| `dist/tda-os-1.1.1-x86_64.iso.sha256` | ISO 校验值 |
+| `dist/tda-os-1.1.2-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
+| `dist/tda-os-1.1.2-x86_64.iso.sha256` | ISO 校验值 |
 | `deploy/deploy-usb.sh` | Linux 下写 U 盘并自动创建 `TDA-DATA` 持久化分区 |
 | `docs/` | 部署、管理、配置、安装、验证、安全文档 |
 
@@ -56,9 +56,9 @@ sudo deploy/deploy-usb.sh /dev/sdX
 
 ```bash
 # 1) 写入 ISO（notrunc：设备比 ISO 大时不要截断设备）
-sudo dd if=dist/tda-os-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=dist/tda-os-1.1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 # 保存 440 字节引导代码
-dd if=dist/tda-os-1.1.1-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
+dd if=dist/tda-os-1.1.2-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
 
 # 2) 扩展 GPT 到设备末尾并新增持久化分区
 sudo sgdisk -e /dev/sdX
@@ -81,7 +81,7 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘。
 2. `设备 / Device` 选择目标 U 盘。**整盘数据会被清除**，确认不要选成系统盘。
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.1-x86_64.iso`。
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.2-x86_64.iso`。
 4. Rufus 将镜像识别为 ISOHybrid 并自动使用 **DD 映像模式
    （DD Image mode）**。如果界面仍显示 `ISO 映像模式 / ISO Image mode`，
    请手动改为 **DD 映像模式**。
@@ -151,7 +151,7 @@ Windows 的“磁盘管理”对 ISOHybrid GPT 的处理因版本而异，可能
 truncate -s 128M tda-data.img
 mkfs.vfat -F 32 -n TDA-DATA tda-data.img
 qemu-system-x86_64 -m 1024 \
-  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.1-x86_64.iso \
+  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.2-x86_64.iso \
   -device ide-cd,drive=cd \
   -drive if=none,id=data,format=raw,file=tda-data.img \
   -device ide-hd,drive=data

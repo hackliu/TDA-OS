@@ -77,7 +77,7 @@ logo_builtin=logo
 | `[security] lock_seconds` | 失败锁定时长（秒） | 10–600 |
 | `[security] pw_salt/pw_hash/pw_iter` | PBKDF2 参数 | **不要手工修改** |
 | `[appearance] logo` | 自定义警示 LOGO 文件名；空表示使用内置 LOGO | 通常为 `logo.png` |
-| `[appearance] logo_builtin` | 内置警示 LOGO：`logo`=`Logo.png`，`gb`=`GB.png`（仅声明模式），`login`=`Login.png` | 仅在内置 LOGO 时生效 |
+| `[appearance] logo_builtin` | 内置警示 LOGO：`logo`=`Logo.png`，`gb`=`GB.png`（合规声明模式），`login`=`Login.png` | 仅在内置 LOGO 时生效 |
 
 注意事项：
 
@@ -115,11 +115,14 @@ logo_builtin=logo
 - `logo_builtin=logo`（默认）：警示页显示 `Logo.png` 和完整警示内容，包括
   “本机已禁用 / This device is disabled”、部门、责任人、固定资产编号、设备型号、
   序列号、设备密级、备注（受“显示与LOGO”字段开关控制）、底部提示与持久化提示；
-- `logo_builtin=gb`：警示页进入**合规声明模式**，只显示 `GB.png` 和其下方一行
-  `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`；
-  不显示中英文“本机已禁用”、任何设备归属字段、序列号、备注、底部说明、右下角
-  快捷键提示、系统名称或状态提示。管理快捷键与警示页关机/重启快捷键仍然有效，
-  只是不在页面上展示；确认对话框只在用户主动触发时临时出现；
+- `logo_builtin=gb`：警示页进入**合规声明模式**，只显示 `GB.png`、其下方一行
+  `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
+  以及右下角 `关机 F8 / 重启 F6` 提示（随自定义快捷键变化）；不显示中英文
+  “本机已禁用”、任何设备归属字段、序列号、备注、底部说明、系统名称或状态
+  提示。管理快捷键与警示页关机/重启快捷键仍然全局有效，确认对话框只在用户
+  主动触发时临时出现；
+- 只有**内置** `GB.png`（`logo_builtin=gb` 且 `logo` 为空）触发声明模式；
+  `/tda/logo/` 中的自定义图片即使文件名为 `GB.png`，也按完整警示页显示；
 - `logo_builtin=login`：警示页使用 `Login.png` 作为 LOGO，并恢复完整警示内容；
 - 登录页**始终**使用 `Login.png`，与警示页选择无关；
 - 所有 LOGO 均保持原始宽高比，按目标区域最大宽高等比缩放，不拉伸、不变形：
@@ -134,15 +137,18 @@ logo_builtin=logo
 2. `↓` 到“警示 LOGO”行，`Enter` 打开选择器；
 3. 选择：
    - 第 1 项 `内置 Logo.png · 完整警示`：默认模式；
-   - 第 2 项 `内置 GB.png · 仅声明`：只显示 GB LOGO 和检测声明；
+   - 第 2 项 `内置 GB.png · 合规声明`：只显示 GB LOGO、检测声明和右下角快捷键提示；
    - 第 3 项 `内置 Login.png · 完整警示`：警示页 LOGO 换成 `Login.png`；
-   - 第 4 项起：`TDA-DATA` 分区 `/tda/logo/` 中的 PNG/JPG/BMP 文件；
+   - 第 4 项起：`TDA-DATA` 分区 `/tda/logo/` 中的 PNG/JPG/BMP 文件；即使文件名
+     为 `GB.png`，自定义图片也按完整警示页显示；
 4. `↑`/`↓` 在右侧实时预览选中项；当前生效项标有 `● 当前 / Active`；
 5. `Enter` 应用，`Esc` 取消；应用后立即释放并重载图片缓存，返回警示页马上生效；
    选择结果写入 `config.ini`，重启、断电后保持。
 
-选择内置 LOGO 时写入 `logo_builtin=logo|gb|login` 并清空 `logo`；选择自定义图片时
-将其复制为 `/tda/logo.png`，写入 `logo=logo.png`，自定义 LOGO 优先于内置项。
+选择内置 LOGO 时写入 `logo_builtin=logo|gb|login` 并清空 `logo`。只有内置
+`GB.png`（`logo` 为空且 `logo_builtin=gb`）触发合规声明模式；选择自定义图片时
+将其复制为 `/tda/logo.png`，写入 `logo=logo.png`，自定义 LOGO 优先于内置项，
+并且始终使用完整警示页。
 
 ### 3.3 自定义 LOGO 格式与尺寸
 

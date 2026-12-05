@@ -25,7 +25,7 @@
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.1.1"
+#define TDA_VERSION "1.1.2"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__
@@ -335,6 +335,9 @@ static void reload_active_logo(Ui *u)
 
 static int warning_uses_gb(Ui *u)
 {
+    /* Selecting the built-in GB.png is the one and only trigger for the
+       compliance-declaration layout.  Custom images in /tda/logo/ always use
+       the full warning layout, even when a file happens to be named GB.png. */
     return !u->cfg->logo[0] && u->cfg->logo_builtin == 1 && u->has_gb;
 }
 
@@ -912,15 +915,26 @@ static void draw_gb_declaration(Ui *u)
     free(lines);
 }
 
+static void draw_warning_shortcut_hint(Ui *u, int y, int px)
+{
+    char hint[96];
+    snprintf(hint, sizeof(hint), "关机 %s / 重启 %s",
+             u->cfg->poweroff_shortcut, u->cfg->reboot_shortcut);
+    txt_right(u, 1866, y, px, COL_WHITE_DIM, hint);
+}
+
 static void render_warning(Ui *u)
 {
     gfx_gradient(&u->g, 0, 0, u->g.w, u->g.h, COL_BG_TOP, COL_BG_BOTTOM);
 
-    /* Compliance declaration mode: only GB.png and the declaration text.
-       No warning title, no device fields, no footer, no shortcut hint. */
+    /* Compliance declaration mode: only GB.png, its declaration and the
+       bottom-right shortcut hint.  No warning title, no device fields, no
+       system name, no footer/status text.  The shortcuts themselves stay
+       globally active and still require the confirmation dialog. */
     if (warning_uses_gb(u)) {
         draw_logo_fit(u, &u->logo_gb, 960, 156, 520, 470);
         draw_gb_declaration(u);
+        draw_warning_shortcut_hint(u, 1042, 21);
         return;
     }
 
@@ -966,10 +980,7 @@ static void render_warning(Ui *u)
 
     txt(u, 54, 1004, 17, COL_DIM, "受控设备 / MANAGED DEVICE");
 
-    char hint[96];
-    snprintf(hint, sizeof(hint), "关机 %s / 重启 %s",
-             u->cfg->poweroff_shortcut, u->cfg->reboot_shortcut);
-    txt_right(u, 1866, 1006, 18, COL_WHITE_DIM, hint);
+    draw_warning_shortcut_hint(u, 1006, 18);
     txt_right(u, 1866, 1050, 20, COL_TEXT, "TDA-OS");
 }
 
@@ -1587,9 +1598,9 @@ static void render_display_tab(Ui *u)
     txt_center(u, 1640, 602, 18, COL_MUTED, "LOGO 预览 / Preview");
     if (warning_uses_gb(u)) {
         txt(u, 1470, 638, 16, COL_AMBER,
-            "警示页仅显示 GB.png 和检测声明");
+            "警示页仅显示 GB.png、检测声明和快捷键提示");
         txt(u, 1470, 659, 15, COL_DIM,
-            "Only the GB logo and its declaration are shown");
+            "Only the GB logo, declaration and shortcut hint are shown");
     } else if (!u->cfg->logo[0] && u->cfg->logo_builtin == 2) {
         txt(u, 1470, 638, 16, COL_MUTED,
             "警示页完整显示，LOGO 使用 Login.png");
@@ -1779,7 +1790,7 @@ static void render_modal(Ui *u)
             const char *name = i == 0
                 ? "内置 Logo.png · 完整警示 / Logo.png"
                 : i == 1
-                  ? "内置 GB.png · 仅声明 / GB.png"
+                  ? "内置 GB.png · 合规声明 / GB.png"
                   : i == 2
                     ? "内置 Login.png · 完整警示 / Login.png"
                     : u->logo_names[i];
@@ -1792,9 +1803,9 @@ static void render_modal(Ui *u)
             }
         }
         txt(u, 428, 888, 17, COL_DIM,
-            "自定义图像放入 TDA-DATA 分区 /tda/logo/ 后会自动列出。");
+            "仅内置 GB.png 使用合规声明模式；自定义图像始终使用完整警示页。");
         txt(u, 428, 912, 17, COL_DIM,
-            "Custom images placed in /tda/logo/ appear in this list.");
+            "Only built-in GB.png uses declaration mode; custom images keep the full layout.");
         gfx_fill_round(&u->g, Sx(u, 1100), Sy(u, 290), Ss(u, 420), Ss(u, 420),
                        Ss(u, 14), 0xFF0A111Du);
         gfx_outline_round(&u->g, Sx(u, 1100), Sy(u, 290), Ss(u, 420), Ss(u, 420),

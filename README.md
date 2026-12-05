@@ -99,13 +99,18 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 | 选择 | 警示页行为 |
 | --- | --- |
 | `Logo.png`（默认） | 完整警示页：LOGO、标题、设备信息、底部提示 |
-| `GB.png` | **合规声明模式**：只显示 GB LOGO 和 GB 46864-2025 声明，其他文字全部隐藏 |
+| `GB.png` | **合规声明模式**：只显示 GB LOGO、声明文案和右下角快捷键提示 |
 | `Login.png` | 警示页使用 `Login.png`，恢复完整警示内容 |
 
-- 选择 `GB.png` 时，LOGO 下方仅显示：
+- 选择**内置** `GB.png` 时，LOGO 下方仅显示：
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
-- GB 模式下管理快捷键与关机/重启快捷键仍然有效，但页面上不显示任何快捷键
-  提示、系统名称或底部信息；
+- 合规声明模式还保留右下角 `关机 F8 / 重启 F6` 提示（随自定义快捷键变化），
+  不显示中英文“本机已禁用”、部门、责任人、固定资产编号、设备型号、序列号、
+  备注、系统名称或其他提示文字；
+- GB 模式下管理快捷键与关机/重启快捷键仍然全局有效；按 `F8`/`F6` 会弹出
+  二次确认框，`Enter`/`Y` 执行，`Esc`/`N` 或 30 秒超时不执行；
+- 只有**内置** `GB.png` 触发声明模式；`/tda/logo/` 中的自定义图片（即使文件名
+  为 `GB.png`）始终使用完整警示页；
 - 登录页 Logo **始终**使用 `Login.png`，不受警示页选择影响；
 - 选择器显示 `● 当前 / Active` 和实时预览；切换立即生效，重启后保持；
 - 内置图损坏、自定义图无法解码或配置异常时回退到 `Logo.png` 完整模式。
@@ -333,8 +338,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.1.1-x86_64.iso
-sha256sum -c dist/tda-os-1.1.1-x86_64.iso.sha256
+ls -lh dist/tda-os-1.1.2-x86_64.iso
+sha256sum -c dist/tda-os-1.1.2-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -400,7 +405,7 @@ Rufus 写入本镜像时会使用 **DD 映像模式（DD Image mode）**，逐�
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘；
 2. `设备 / Device` 选择目标 U 盘（**整盘数据会被清除**）；
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.1-x86_64.iso`；
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.2-x86_64.iso`；
 4. Rufus 识别为 ISOHybrid 后会自动使用 **DD 映像模式**。若界面仍显示
    `ISO 映像模式 / ISO Image mode`，请手动改为 **DD 映像模式**；
 5. `分区类型 / Partition scheme` 与 `目标系统 / Target system` 在 DD 模式下
@@ -616,19 +621,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.1.1-x86_64.iso`
-  - `tda-os-1.1.1-x86_64.iso.sha256`
+  - `tda-os-1.1.2-x86_64.iso`
+  - `tda-os-1.1.2-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.1.1-x86_64.iso.sha256
+sha256sum -c tda-os-1.1.2-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -662,8 +667,9 @@ sudo deploy/deploy-usb.sh /dev/sdX
 
 ### Q4：GB 模式下为什么看不到设备信息和标题？
 
-这是设计行为。`GB.png` 模式是合规声明模式，只显示 GB LOGO 和 GB 46864-2025
-声明，避免把设备归属信息混入送检页面。按 `F2` 仍可进入管理界面。
+这是设计行为。`GB.png` 模式是合规声明模式，只显示 GB LOGO、GB 46864-2025
+声明和右下角快捷键提示，避免把设备归属信息混入送检页面。按 `F2` 仍可进入
+管理界面；按 `F8`/`F6` 仍会弹出关机/重启二次确认。
 
 ### Q5：Secure Boot 开启无法启动？
 
@@ -707,7 +713,7 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 - 30 秒内无操作：自动取消，不做任何操作。
 
 快捷键可在“安全设置”中分别修改，按 `R` 恢复默认 `F2` / `F8` / `F6`。三个
-快捷键必须互不相同。GB 声明模式只隐藏提示文字，快捷键仍然有效。
+快捷键必须互不相同。GB 声明模式仍显示右下角快捷键提示，快捷键功能不变。
 
 ### Q12：Caps Lock 为什么没有反应？密码区分大小写吗？
 
@@ -732,7 +738,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 ## 16. 验收测试清单
 
-当前 v1.1.1 已完成（QEMU）：
+当前 v1.1.2 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
@@ -742,7 +748,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 - [x] Rufus 扫描逻辑：镜像不含 `efi*.img`/`/EFI/BOOT/*.efi`/`i386-pc` 标记，
       自动按 DD 模式写入，不进入 ISO Image 模式；
 - [x] 默认 `Logo.png` 完整警示页；
-- [x] `GB.png` 仅显示 GB LOGO 与 46864-2025 声明；
+- [x] `GB.png` 仅显示 GB LOGO、46864-2025 声明和右下角快捷键提示；
 - [x] `Login.png` 警示页完整模式；登录页固定 `Login.png`；
 - [x] 三种 LOGO 选择持久化、即时刷新、异常回退；
 - [x] `F2` + `cesi@1234` 进入管理界面；
@@ -751,7 +757,8 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 - [x] 中文输入法激活时大写字母直接输入，小写拼音和候选词选择不受影响；
 - [x] 警示页 `F8`/`F6` 弹出 30 秒倒计时确认，确认执行、Esc 取消、超时不执行；
 - [x] 警示页右下角显示 `关机 F8 / 重启 F6` 与 `TDA-OS`，不遮挡主内容；
-- [x] GB 声明模式隐藏快捷键提示和系统名称，但 `F2`/`F8`/`F6` 仍然有效；
+- [x] GB 声明模式仅显示 GB LOGO、声明和右下角快捷键提示，不显示系统名称与设备信息；
+      此时 `F2`/`F8`/`F6` 仍然有效；
 - [x] 安全设置可修改三个快捷键、`R` 恢复默认，重启后保持；
 - [x] “关于”页关机二次确认，取消不执行；确认后保存配置并安全关机；
 - [x] 修改设备信息/密码/快捷键/自动锁定并持久化；
@@ -779,6 +786,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.1.2 | 2026-12-06 | GB 声明模式明确只显示 GB LOGO、声明和右下角快捷键提示；隐藏系统名称、设备信息和其他文字；快捷键仍全局生效 |
 | v1.1.1 | 2026-12-06 | ISO 改为 Rufus DD 兼容布局；U 盘在 BIOS/Legacy 与 UEFI 下均可启动；`deploy-usb.sh` 自动选择最新 ISO |
 | v1.1.0 | 2026-12-06 | Caps Lock/指示灯、中文输入法配合；警示页 F8 关机/F6 重启二次确认与右下角提示；关于页安全关机；快捷键可配置与恢复默认 |
 | v1.0.0 | 2026-12-06 | 首个公开版本：警示页、管理界面、三 LOGO/GB 声明、关于佐证、硬盘安装、BIOS/UEFI |
@@ -821,14 +829,14 @@ login) opens a password-protected administration UI.
 Key features:
 
 - Three built-in logos: default `Logo.png`, GB 46864-2025 declaration mode
-  `GB.png` (only the logo and the declaration are shown), and `Login.png`
-  (warning-page full mode and fixed login-page logo).
+  `GB.png` (only the logo, the declaration and the bottom-right shortcut hint
+  are shown), and `Login.png` (warning-page full mode and fixed login-page logo).
 - Full Caps Lock support with keyboard LED synchronisation, Shift inversion,
   case-sensitive passwords, and on-screen Caps Lock hints.
 - Warning-page power-off (`F8`) and restart (`F6`) hotkeys with a 30-second
   confirmation countdown; the bottom-right corner shows the configured
-  shortcuts and `TDA-OS` (both hidden in GB declaration mode while the hotkeys
-  remain active).
+  shortcuts and `TDA-OS` (in GB declaration mode only the shortcut hint is
+  shown; the hotkeys remain active).
 - About-page “Power off” action with confirmation, configuration save, safe
   ACPI shutdown, and explicit failure reporting.
 - Persistent FAT32 `TDA-DATA` partition for device info, PBKDF2 password hash,
