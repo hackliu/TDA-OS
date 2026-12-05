@@ -673,7 +673,9 @@ static void request_poweroff(Ui *u)
 {
     set_modal(u, MODAL_CONFIRM_POWEROFF, "关机 / Power off",
               "确认关闭本机？关闭前会先保存当前配置，然后安全切断电源。\n"
-              "Power off this device? Configuration is saved before shutdown.");
+              "Power off this device? Configuration is saved before shutdown.\n"
+              "30 秒内未确认将自动取消 / Cancels automatically after 30 seconds");
+    u->warn_deadline = u->now_ms + (uint64_t)WARN_CONFIRM_SECONDS * 1000u;
 }
 
 static void do_poweroff(Ui *u)
@@ -1880,6 +1882,14 @@ static void render_modal(Ui *u)
         free(lines[i]);
     }
     free(lines);
+    if (u->modal == MODAL_CONFIRM_POWEROFF) {
+        uint64_t left = u->warn_deadline > u->now_ms
+                        ? (u->warn_deadline - u->now_ms + 999) / 1000 : 0;
+        char b[64];
+        snprintf(b, sizeof(b), "剩余 %llu 秒 / %llu seconds",
+                 (unsigned long long)left, (unsigned long long)left);
+        txt_center(u, 960, y + 330, 24, COL_AMBER, b);
+    }
     if (u->modal == MODAL_MESSAGE) {
         txt_center(u, 960, y + h - 54, 20, COL_DIM, "按 Enter 继续 / Press Enter");
     } else if (u->modal == MODAL_EXIT_DIRTY) {
@@ -2674,6 +2684,12 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
             close_modal(u);
             storage_log(cfg, "警示页%s确认超时，操作自动取消",
                         poweroff ? "关机" : "重启");
+        }
+        if (u->screen == SCR_ADMIN && u->modal == MODAL_CONFIRM_POWEROFF &&
+            u->now_ms >= u->warn_deadline) {
+            close_modal(u);
+            storage_log(cfg, "管理员关机确认超时，操作自动取消");
+            toast(u, COL_AMBER, "关机确认超时，已取消 / Power-off timed out");
         }
         if ((int)(u->now_ms / 250) != (int)(u->start_ms / 250)) {
             /* ensure clock/cursor refresh */
