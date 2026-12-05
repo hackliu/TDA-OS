@@ -7,7 +7,7 @@ BIOS + 光盘、UEFI + 光盘、BIOS + U 盘、UEFI + U 盘。
 ## 1. 校验镜像
 
 ```bash
-sha256sum -c dist/tda-os-1.1.0-x86_64.iso.sha256
+sha256sum -c dist/tda-os-1.1.1-x86_64.iso.sha256
 ```
 
 应输出 `OK`。同时记录校验值用于交付验收。
@@ -55,7 +55,7 @@ Number  Start (sector)  End (sector)  Size       Code  Name
 
 ```bash
 qemu-system-x86_64 -m 1024 \
-  -cdrom dist/tda-os-1.1.0-x86_64.iso -boot d
+  -cdrom dist/tda-os-1.1.1-x86_64.iso -boot d
 ```
 
 U 盘模式：
@@ -88,7 +88,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd
 qemu-system-x86_64 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
-  -cdrom dist/tda-os-1.1.0-x86_64.iso -boot order=d
+  -cdrom dist/tda-os-1.1.1-x86_64.iso -boot order=d
 ```
 
 U 盘模式（GPT + ESP）：
@@ -139,7 +139,7 @@ qemu-system-x86_64 -m 1024 \
 9. 登录管理界面修改“部门”，保存后重启，修改仍然存在；
 10. 直接断电再上电，配置不丢失；
 
-## 5.2 快捷键、Caps Lock 与关机验证（v1.1.0）
+## 5.2 快捷键、Caps Lock 与关机验证（v1.1.1）
 
 1. 警示页右下角应显示 `关机 F8 / 重启 F6` 和 `TDA-OS`，且不遮挡标题、
    设备字段和备注；
@@ -235,6 +235,8 @@ qemu-system-x86_64 -m 1024 \
 | 34 | 安装器磁盘信息与刷新 | 显示型号、容量、接口、分区；R 刷新有效 | ☐ |
 | 35 | 安装日志与失败提示 | 生成安装日志，失败显示具体原因 | ☐ |
 | 36 | 关于页佐证信息 | 只读显示 `刘大硕 BI1IHA`，无截断 | ☐ |
+| 37 | Rufus DD 写入后 BIOS/Legacy 启动 | 出现警示页 | ☐ |
+| 38 | Rufus DD 写入后 UEFI 启动 | 出现警示页 | ☐ |
 
 ## 7. 本次构建验证记录
 
@@ -243,6 +245,9 @@ qemu-system-x86_64 -m 1024 \
 
 - BIOS 光盘启动、UEFI 光盘启动；
 - BIOS U 盘启动（qemu-xhci + usb-storage）、UEFI U 盘启动（GPT ESP）；
+- Rufus DD 等价布局：将 ISO 写入 1 GiB 原始镜像偏移 0 后，BIOS 与 UEFI
+  均可从该镜像启动进入警示页；ISO 不含 `efi*.img`、`/EFI/BOOT/*.efi` 或
+  `i386-pc` 等 Rufus ISO 模式标记，Rufus 将按 DD 模式原样写入；
 - 警示页中英文渲染、管理登录、默认密码、中文拼音输入；
 - 修改设备信息并保存到 `TDA-DATA` FAT32 分区；
 - 重启后配置保持（部门字段回读为修改值）；

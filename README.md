@@ -333,8 +333,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.1.0-x86_64.iso
-sha256sum -c dist/tda-os-1.1.0-x86_64.iso.sha256
+ls -lh dist/tda-os-1.1.1-x86_64.iso
+sha256sum -c dist/tda-os-1.1.1-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -344,7 +344,9 @@ sha256sum -c dist/tda-os-1.1.0-x86_64.iso.sha256
 3. 收集内核模块并解压到 `build/modules/`；
 4. 生成 initramfs（含 `/app`、`/install`、`/modules`）；
 5. 生成 GRUB BIOS core、UEFI `BOOTX64.EFI`、ESP 镜像；
-6. 用 `xorriso` 生成 BIOS El Torito + UEFI 混合 ISO，卷标 `TDAOS`。
+6. 用 `xorriso` 生成 BIOS El Torito + UEFI 混合 ISO，卷标 `TDAOS`；
+   UEFI FAT 镜像在 ISO 内命名为 `boot/grub/uefi.img`，ISO9660 目录不放置
+   `efi*.img` 或 `/EFI/BOOT/*.efi` 标记，使 Rufus 按 DD 模式原样写入。
 
 只编译不生成 ISO：
 
@@ -364,7 +366,9 @@ make app install init modules
 
 ### 8.2 UEFI
 
-- ISO 带 FAT16 EFI 镜像和 `EFI/BOOT/BOOTX64.EFI`；
+- ISO 带 FAT16 EFI 系统分区（GPT ESP）和 El Torito UEFI 镜像，二者内部均含
+  `EFI/BOOT/BOOTX64.EFI`；ISO9660 目录中的 `EFI/BOOT/README.TXT` 仅作说明，
+  不放置第二个 `BOOTX64.EFI`，以避免 Rufus 误判为 ISO Image 模式；
 - 安装到硬盘后，p2（EF00，FAT32，卷标 `TDA-EFI`）保存 `BOOTX64.EFI`、
   内核、initramfs 和 GRUB 配置；
 - 同一块硬盘同时保留 BIOS 与 UEFI 引导，可在固件中切换。
@@ -387,6 +391,37 @@ make app install init modules
 | CD/DVD | 否 | 只读；可在硬盘/另一 U 盘创建 `TDA-DATA` |
 | 虚拟光驱 | 否 | 可用额外虚拟磁盘提供 `TDA-DATA` |
 | 安装到硬盘 | 是 | 目标盘 p3 自动创建 `TDA-DATA` |
+
+### 8.5 使用 Rufus 制作 U 盘（Windows）
+
+本 ISO 是 **ISOHybrid** 镜像：同时带 BIOS 混合 MBR、GPT ESP 和 UEFI El Torito。
+Rufus 写入本镜像时会使用 **DD 映像模式（DD Image mode）**，逐字节保留上述
+引导结构，因此同一支 U 盘可同时在 BIOS/Legacy 与 UEFI 下启动。
+
+1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘；
+2. `设备 / Device` 选择目标 U 盘（**整盘数据会被清除**）；
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.1-x86_64.iso`；
+4. Rufus 识别为 ISOHybrid 后会自动使用 **DD 映像模式**。若界面仍显示
+   `ISO 映像模式 / ISO Image mode`，请手动改为 **DD 映像模式**；
+5. `分区类型 / Partition scheme` 与 `目标系统 / Target system` 在 DD 模式下
+   不参与写入；如可调整，选择 `MBR` + `BIOS 或 UEFI`；
+6. 点击 `开始 / Start`，确认清除 U 盘数据，等待“准备就绪 / READY”；
+7. **不要**在 Windows 提示“需要格式化”时格式化 U 盘，否则会破坏引导记录。
+
+启动：
+
+- **BIOS/Legacy**：固件中启用 CSM/Legacy（或关闭纯 UEFI），关闭 Secure Boot，
+  启动项选择 USB HDD / Removable Device；
+- **UEFI**：关闭 Secure Boot，启动项选择 `UEFI: <U 盘名称>`；
+- 两种模式都应直接进入警示页。若 BIOS 提示 `no bootable device`，确认第 4 步
+  使用的是 **DD 模式**，而不是 ISO 模式。
+
+DD 写入后 U 盘剩余空间不会自动创建持久化分区。推荐在 Linux 下使用
+`deploy/deploy-usb.sh` 重新制作（自动创建 `TDA-DATA`），或先把系统安装到
+硬盘（安装器自动创建分区）。Windows“磁盘管理”对 ISOHybrid GPT 的支持因
+版本而异；若无法新建卷或提示初始化磁盘，**不要初始化/转换为 MBR**，否则
+会破坏 UEFI 启动结构。详见 [docs/01-deployment.md](docs/01-deployment.md)
+第 3 节。
 
 ---
 
@@ -549,6 +584,7 @@ make clean && make iso DEV=0
 
 - BIOS 光盘启动、UEFI 光盘启动；
 - BIOS U 盘启动（qemu-xhci + usb-storage）、UEFI U 盘启动（GPT ESP）；
+- Rufus DD 等价布局（1 GiB 原始镜像，ISO 写在偏移 0）BIOS/UEFI 均启动；
 - 安装器枚举并显示：NVMe、SATA、VMware PVSCSI、LSI SCSI、USB、virtio；
 - 安装到 PVSCSI / SATA 虚拟磁盘，移除 ISO 后从硬盘启动；
 - BIOS + PVSCSI、UEFI + SATA 启动通过；
@@ -568,6 +604,8 @@ make clean && make iso DEV=0
 ### 13.3 已知问题
 
 - 物理机 BIOS/UEFI、USB/CD 刻录、Secure Boot 关闭流程尚未在真实硬件验收；
+- 本机未运行 Windows 版 Rufus 本体；已按 Rufus 4.x 源码的 ISOHybrid 扫描与
+  DD 写入逻辑构造 1 GiB U 盘镜像，并在 QEMU BIOS/OVMF 下验证启动；
 - 旧版 CESI 命名的 `CESI-DATA`/`/cesi` 数据不会自动迁移到 `TDA-DATA`/`/tda`；
 - 镜像未签名，Secure Boot 开启时拒绝启动；
 - ISO 约 93 MiB，包含完整内核与多控制器模块，不适合极小容量介质。
@@ -578,19 +616,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.1.0-x86_64.iso`
-  - `tda-os-1.1.0-x86_64.iso.sha256`
+  - `tda-os-1.1.1-x86_64.iso`
+  - `tda-os-1.1.1-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.1.0-x86_64.iso.sha256
+sha256sum -c tda-os-1.1.1-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -681,15 +719,28 @@ USB 键盘热插拔后会自动继承当前 Caps Lock 状态。按键映射按�
 布局解释字母和符号；非美式布局的字母与 Caps Lock 不受影响，但部分符号键
 可能按 US 键位输入。
 
+### Q13：Rufus 制作后 BIOS/Legacy 无法启动？
+
+请确认 Rufus 使用的是 **DD 映像模式（DD Image mode）**，而不是 ISO 映像模式。
+本 ISO 的 BIOS 引导记录、GPT ESP 和 UEFI El Torito 是作为一个整体设计的；
+Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时可能导致 BIOS
+启动失败。镜像已按 DD 模式设计，Rufus 通常会自动选择 DD；若仍显示 ISO 模式，
+请手动切换。DD 写入后 Windows 可能提示格式化 U 盘，**不要格式化**。另外请
+在固件中关闭 Secure Boot，BIOS 模式还需启用 CSM/Legacy。
+
 ---
 
 ## 16. 验收测试清单
 
-当前 v1.1.0 已完成（QEMU）：
+当前 v1.1.1 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
 - [x] BIOS U 盘启动、UEFI U 盘启动；
+- [x] Rufus DD 等价布局：1 GiB U 盘镜像（ISO 写入偏移 0）BIOS 启动；
+- [x] Rufus DD 等价布局：1 GiB U 盘镜像（GPT ESP）UEFI 启动；
+- [x] Rufus 扫描逻辑：镜像不含 `efi*.img`/`/EFI/BOOT/*.efi`/`i386-pc` 标记，
+      自动按 DD 模式写入，不进入 ISO Image 模式；
 - [x] 默认 `Logo.png` 完整警示页；
 - [x] `GB.png` 仅显示 GB LOGO 与 46864-2025 声明；
 - [x] `Login.png` 警示页完整模式；登录页固定 `Login.png`；
@@ -728,6 +779,7 @@ USB 键盘热插拔后会自动继承当前 Caps Lock 状态。按键映射按�
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.1.1 | 2026-12-06 | ISO 改为 Rufus DD 兼容布局；U 盘在 BIOS/Legacy 与 UEFI 下均可启动；`deploy-usb.sh` 自动选择最新 ISO |
 | v1.1.0 | 2026-12-06 | Caps Lock/指示灯、中文输入法配合；警示页 F8 关机/F6 重启二次确认与右下角提示；关于页安全关机；快捷键可配置与恢复默认 |
 | v1.0.0 | 2026-12-06 | 首个公开版本：警示页、管理界面、三 LOGO/GB 声明、关于佐证、硬盘安装、BIOS/UEFI |
 
@@ -784,7 +836,9 @@ Key features:
 - Install-to-disk with GPT, BIOS boot, EFI System Partition, and `TDA-DATA`;
   supports SATA/SAS/SCSI/NVMe/USB/eMMC/virtio/VMware PVSCSI/LSI/MegaRAID.
 - BIOS/UEFI hybrid ISO; Secure Boot must be disabled or the boot chain signed
-  with organizational keys.
+  with organizational keys. On Windows, write it with Rufus 4.x in **DD Image
+  mode** (Rufus selects DD automatically for this image); the resulting USB
+  boots in both BIOS/Legacy and UEFI modes.
 - MIT-licensed source; third-party notices in `LICENSE-NOTICE.md`.
 
 Tested with QEMU 10.2.1 (SeaBIOS/OVMF). Real VMware and physical-hardware

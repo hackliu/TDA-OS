@@ -25,7 +25,7 @@
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.1.0"
+#define TDA_VERSION "1.1.1"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__

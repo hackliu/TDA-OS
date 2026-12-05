@@ -6,8 +6,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/tda-os-1.1.0-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
-| `dist/tda-os-1.1.0-x86_64.iso.sha256` | ISO 校验值 |
+| `dist/tda-os-1.1.1-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
+| `dist/tda-os-1.1.1-x86_64.iso.sha256` | ISO 校验值 |
 | `deploy/deploy-usb.sh` | Linux 下写 U 盘并自动创建 `TDA-DATA` 持久化分区 |
 | `docs/` | 部署、管理、配置、安装、验证、安全文档 |
 
@@ -56,9 +56,9 @@ sudo deploy/deploy-usb.sh /dev/sdX
 
 ```bash
 # 1) 写入 ISO（notrunc：设备比 ISO 大时不要截断设备）
-sudo dd if=dist/tda-os-1.1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=dist/tda-os-1.1.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 # 保存 440 字节引导代码
-dd if=dist/tda-os-1.1.0-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
+dd if=dist/tda-os-1.1.1-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
 
 # 2) 扩展 GPT 到设备末尾并新增持久化分区
 sudo sgdisk -e /dev/sdX
@@ -72,15 +72,50 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
 
 如果 U 盘原本有分区表，`/dev/sdX4` 的编号以 `lsblk` 显示为准。
 
-### 3.2 制作启动 U 盘（Windows）
+### 3.2 制作启动 U 盘（Windows / Rufus）
 
-1. 使用 **Rufus**（选择“DD 映像模式”）或 **balenaEtcher** 将 ISO 写入 U 盘；
-   不要使用“ISO 模式”，否则混合引导结构会被改写。
-2. 打开“磁盘管理”，在 U 盘未分配空间上新建简单卷：
-   - 文件系统：**FAT32**
-   - 卷标：**TDA-DATA**（必须完全一致）
-   - 大小：≥ 64 MB，建议 512 MB
-3. 或用管理员命令提示符：
+本 ISO 是 **ISOHybrid** 镜像，包含 BIOS 混合 MBR、GPT EFI System Partition
+和 UEFI El Torito 三套引导结构。Rufus 必须使用 **DD 映像模式** 原样写入，
+才能同时保留 BIOS 与 UEFI 启动能力；ISO 映像模式会用自己的 GRUB 核心重建
+引导，跨 GRUB 版本时 BIOS 可能无法启动。
+
+1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘。
+2. `设备 / Device` 选择目标 U 盘。**整盘数据会被清除**，确认不要选成系统盘。
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.1-x86_64.iso`。
+4. Rufus 将镜像识别为 ISOHybrid 并自动使用 **DD 映像模式
+   （DD Image mode）**。如果界面仍显示 `ISO 映像模式 / ISO Image mode`，
+   请手动改为 **DD 映像模式**。
+5. `分区类型 / Partition scheme` 和 `目标系统 / Target system` 在 DD 模式下
+   不参与写入；如可调整，选择 `MBR` + `BIOS 或 UEFI`。
+6. 点击 `开始 / Start`，确认清除数据，等待状态变为 `准备就绪 / READY`。
+7. Windows 若提示“需要格式化”或“无法识别的分区”，**不要格式化**；这会
+   破坏混合引导记录。
+
+写入完成后按以下方式启动：
+
+- **BIOS/Legacy**：固件中启用 CSM/Legacy（或关闭纯 UEFI 模式），关闭
+  Secure Boot；启动项选择 USB HDD / Removable Device。
+- **UEFI**：关闭 Secure Boot；启动项选择 `UEFI: <U 盘名称>`。固件会读取
+  GPT 中的 EFI System Partition。
+- 两种模式都应直接进入警示页，不需要额外菜单操作。
+
+DD 写入只占用 ISO 大小（约 93 MiB），U 盘其余空间保持未分配。若需要持久化，
+**推荐**在 Linux 下使用 `deploy/deploy-usb.sh`，它会自动完成 DD 写入、GPT
+扩展、`TDA-DATA` 创建和格式化；也可先把系统安装到硬盘，安装器会自动创建
+`TDA-DATA`。
+
+Windows 的“磁盘管理”对 ISOHybrid GPT 的处理因版本而异，可能无法在未分配
+空间新建卷，或提示初始化磁盘。此时：
+
+- **不要**初始化磁盘、转换为 MBR 或删除 ISO 写入的分区，否则会破坏 UEFI
+  启动结构；
+- 改用 Linux `deploy-usb.sh`，或在安装到硬盘后使用硬盘上的 `TDA-DATA`；
+- 若 Windows 能正常识别未分配空间，可按下列步骤手工创建：
+
+1. 打开“磁盘管理”，在 U 盘末尾的未分配空间新建简单卷；
+2. 文件系统选择 **FAT32**，卷标必须完全等于 **TDA-DATA**；
+3. 大小 ≥ 64 MB，建议 512 MB；不要删除或重建 ISO 写入的分区；
+4. 或用管理员命令提示符（`N` 必须是 U 盘，**不要执行 `clean`**）：
 
    ```bat
    diskpart
@@ -93,10 +128,7 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
    exit
    ```
 
-   注意 `select disk N` 必须是 U 盘；不要执行 `clean` 或“初始化磁盘”，
-   否则会破坏启动结构。
-
-4. 如需预置 LOGO，在 U 盘 `TDA-DATA` 卷根目录创建 `tda\logo\` 并放入图片。
+5. 如需预置 LOGO，在 `TDA-DATA` 卷根目录创建 `tda\logo\` 并放入图片。
 
 ### 3.3 光盘 / DVD
 
@@ -119,7 +151,7 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
 truncate -s 128M tda-data.img
 mkfs.vfat -F 32 -n TDA-DATA tda-data.img
 qemu-system-x86_64 -m 1024 \
-  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.0-x86_64.iso \
+  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.1-x86_64.iso \
   -device ide-cd,drive=cd \
   -drive if=none,id=data,format=raw,file=tda-data.img \
   -device ide-hd,drive=data
@@ -173,7 +205,7 @@ Windows 的“快速启动”和休眠会把磁盘置于混合状态；部署前
 | 现象 | 处理 |
 | --- | --- |
 | UEFI 启动黑屏或回到固件菜单 | 关闭 Secure Boot；确认从 `UEFI:` 项启动；确认 GPT 中有 EFI 分区（`sgdisk -p /dev/sdX` 应显示 `EF00 EFI boot partition`） |
-| BIOS 启动提示 no bootable device | 确认使用 Rufus 的 DD 模式或 `deploy-usb.sh`；确认未用分区软件重建分区表 |
+| BIOS 启动提示 no bootable device | 确认 Rufus 使用 DD 模式（不是 ISO 模式）；确认未用分区软件重建分区表；确认固件已启用 CSM/Legacy 并关闭 Secure Boot |
 | 页面底部提示“持久化存储未就绪” | 未找到卷标为 `TDA-DATA` 的 FAT32 分区；检查卷标拼写、分区是否被格式化、是否被其他系统占用 |
 | 修改重启后丢失 | 同上；光盘/只读介质无法持久化属正常现象 |
 | 键盘无响应 | 使用 USB 键盘并确认固件开启 USB Legacy/UEFI USB 支持；换一个 USB 口；PS/2 键盘通常可用 |

@@ -2,6 +2,28 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
+## v1.1.1 — 2026-12-06
+
+### 修复
+
+- ISO 改为 Rufus DD 兼容布局：UEFI FAT 镜像在 ISO9660 树中命名为
+  `boot/grub/uefi.img`，ISO 根目录不再暴露 `efi*.img`、`/EFI/BOOT/*.efi`
+  或 `i386-pc` 等 Rufus ISO 模式标记。Rufus 4.x 会将镜像识别为纯 DD 镜像，
+  逐字节写入，保留 BIOS 混合 MBR、GPT ESP 和 UEFI El Torito，避免其用
+  版本不匹配的 GRUB 核心重建引导导致 BIOS 启动失败。
+- `deploy/deploy-usb.sh` 不再硬编码 v1.0.0 ISO 路径；默认自动选择 `dist/`
+  中最新的 `tda-os-*-x86_64.iso`，也可通过 `TDA_ISO` 环境变量或第二个参数
+  指定。
+- `README.md`、部署指南和验收文档补充 Rufus 4.x DD 模式操作步骤、BIOS/UEFI
+  启动设置、持久化分区创建方法及 `no bootable device` 排查说明。
+
+### 验证
+
+- QEMU 10.2.1 + SeaBIOS：光盘、Rufus DD 等价 1 GiB U 盘镜像均启动；
+- QEMU 10.2.1 + OVMF：光盘、Rufus DD 等价 1 GiB U 盘镜像均启动；
+- 按 Rufus 4.x 源码的 ISOHybrid 扫描逻辑检查镜像标记，确认不会进入
+  ISO Image 模式。
+
 ## v1.1.0 — 2026-12-06
 
 ### 新增

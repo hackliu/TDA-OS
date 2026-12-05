@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 KVER="${KVER:-$(uname -r)}"
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.1.1}"
 DEV="${DEV:-0}"
 
 KERNEL=""
@@ -46,7 +46,13 @@ make -s app install init modules DEV="$DEV"
 
 rm -rf build/initramfs build/iso build/grub build/install
 mkdir -p build/initramfs/{app,install,modules,proc,sys,dev,tmp,run,data}
-mkdir -p build/iso/boot/grub/i386-pc build/iso/boot/grub/fonts build/grub build/install dist
+mkdir -p build/iso/boot/grub/fonts build/iso/EFI/BOOT build/grub build/install dist
+cat > build/iso/EFI/BOOT/README.TXT <<'EOF'
+TDA-OS UEFI boot files live in the GPT EFI System Partition (ESP) and in the
+El Torito UEFI image.  This ISO9660 directory intentionally contains no
+fallback BOOTX64.EFI: write the image with Rufus in DD mode so that the
+tested hybrid MBR and GPT ESP are preserved.  See README.md.
+EOF
 
 install -m 0755 build/init/init build/initramfs/init
 install -m 0755 build/app/tda-ui build/initramfs/app/tda-ui
@@ -140,7 +146,13 @@ mkfs.vfat -F 16 -n TDA-EFI build/efi.img >/dev/null
 mmd -i build/efi.img ::/EFI ::/EFI/BOOT ::/boot ::/boot/grub
 mcopy -i build/efi.img build/grub/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i build/efi.img build/grub/early.cfg ::/boot/grub/grub.cfg
-cp build/efi.img build/iso/boot/grub/efi.img
+# Keep the UEFI FAT image under a name that does not look like Rufus'
+# "efi*.img" ISO-mode marker.  Rufus then treats this hybrid image as a
+# pure DD image (write_as_image), preserving the tested BIOS MBR and GPT
+# ESP byte-for-byte instead of installing its own version-specific GRUB
+# core.  ISO Image mode cannot provide BIOS boot for an image whose GRUB
+# modules come from a different GRUB release than Rufus' embedded core.
+cp build/efi.img build/iso/boot/grub/uefi.img
 
 if [ -d docs ]; then
     mkdir -p build/iso/docs/images
@@ -158,9 +170,11 @@ cat > build/iso/README.txt <<EOF
 TDA-OS ${VERSION}
 Disabled-device warning system for x86_64 (BIOS + UEFI).
 
-Boot the image from CD/DVD, USB or a virtual optical drive.  To enable
-persistent device information, create a FAT32 partition labelled TDA-DATA
-on the boot USB (see docs/01-deployment.md or run deploy/deploy-usb.sh).
+Boot the image from CD/DVD, USB or a virtual optical drive.  On Windows,
+write it with Rufus 4.x in DD Image mode: ISO Image mode rebuilds the boot
+records and may break BIOS/Legacy boot.  To enable persistent device
+information, create a FAT32 partition labelled TDA-DATA on the boot USB
+(see docs/01-deployment.md or run deploy/deploy-usb.sh).
 
 Administrators can also install the system to an internal hard disk or SSD:
 log in, open "About -> Install to disk", select the target disk and confirm.
@@ -169,6 +183,20 @@ BIOS and UEFI mode (see docs/06-install-to-disk.md).
 EOF
 
 echo "== building hybrid ISO"
+# Guard the Rufus DD-only contract: any of these markers makes Rufus offer
+# ISO Image mode, which cannot preserve our BIOS GRUB core across versions.
+if find build/iso -type f -iname 'efi*.img' | grep -q .; then
+    echo "Rufus ISO-mode marker efi*.img found in ISO tree" >&2
+    exit 1
+fi
+if find build/iso/EFI/BOOT -type f -iname '*.efi' 2>/dev/null | grep -q .; then
+    echo "Rufus ISO-mode marker EFI/BOOT/*.efi found in ISO tree" >&2
+    exit 1
+fi
+if [ -d build/iso/boot/grub/i386-pc ]; then
+    echo "Rufus ISO-mode GRUB module tree found in ISO tree" >&2
+    exit 1
+fi
 ISO="dist/tda-os-${VERSION}-x86_64.iso"
 rm -f "$ISO"
 xorriso -as mkisofs \
@@ -177,7 +205,7 @@ xorriso -as mkisofs \
     -b boot/grub/eltorito.img \
     -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
     -eltorito-alt-boot \
-    -e boot/grub/efi.img -no-emul-boot \
+    -e boot/grub/uefi.img -no-emul-boot \
     --grub2-mbr "$GRUB_BIOS/boot_hybrid.img" \
     --protective-msdos-label \
     -efi-boot-part --efi-boot-image \

@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ISO="$ROOT/dist/tda-os-1.0.0-x86_64.iso"
+ISO="${TDA_ISO:-}"
 DEV=""
 DATA_SIZE="512M"
 ASSUME_YES=0
@@ -39,6 +39,11 @@ done
 [ -n "$DEV" ] || usage 1
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
 [ -b "$DEV" ] || die "$DEV is not a block device"
+if [ -z "$ISO" ]; then
+    # Pick the newest tda-os-*.iso in dist/.
+    ISO="$(ls -1 "$ROOT"/dist/tda-os-*-x86_64.iso 2>/dev/null | sort -V | tail -1 || true)"
+fi
+[ -n "$ISO" ] || die "no tda-os ISO found in $ROOT/dist; run 'make iso' or pass the ISO path"
 [ -f "$ISO" ] || die "ISO not found: $ISO"
 for tool in dd sgdisk partprobe mkfs.vfat blockdev lsblk stat; do
     command -v "$tool" >/dev/null || die "missing tool: $tool"
