@@ -47,6 +47,8 @@ note=1
 
 [security]
 shortcut=F2
+poweroff_shortcut=F8
+reboot_shortcut=F6
 timeout=120
 max_fails=5
 lock_seconds=60
@@ -68,6 +70,8 @@ logo_builtin=logo
 | `[device] note` | 备注（可选） | ≤ 512 字符 |
 | `[display] *` | 对应字段是否显示，`1`/`0` | 与 `[device]` 同名 |
 | `[security] shortcut` | 管理快捷键 | `F1`–`F12` |
+| `[security] poweroff_shortcut` | 警示页关机快捷键 | `F1`–`F12`，默认 `F8` |
+| `[security] reboot_shortcut` | 警示页重启快捷键 | `F1`–`F12`，默认 `F6` |
 | `[security] timeout` | 自动锁定秒数 | 30–1800 |
 | `[security] max_fails` | 登录失败次数上限 | 3–10 |
 | `[security] lock_seconds` | 失败锁定时长（秒） | 10–600 |
@@ -77,6 +81,10 @@ logo_builtin=logo
 
 注意事项：
 
+- `shortcut`、`poweroff_shortcut`、`reboot_shortcut` 三个键必须互不相同；
+  从 v1.0.0 升级的旧配置缺少后两项时会自动使用 `F8` / `F6`，若与管理快捷键
+  冲突则自动顺延到下一个空闲的 F 键；
+- 警示页关机/重启均需 30 秒倒计时二次确认，确认后关机前会保存管理界面配置；
 - 推荐全部通过管理界面修改；手工编辑时保持 UTF-8 编码，不要添加 BOM；
 - 手工修改 `pw_*` 会使密码失效；修改密码请使用“安全设置 → 管理密码”；
 - 若文件损坏，系统会将其重命名为 `config.ini.bad` 并恢复默认配置（日志记录）；
@@ -109,8 +117,9 @@ logo_builtin=logo
   序列号、设备密级、备注（受“显示与LOGO”字段开关控制）、底部提示与持久化提示；
 - `logo_builtin=gb`：警示页进入**合规声明模式**，只显示 `GB.png` 和其下方一行
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`；
-  不显示中英文“本机已禁用”、任何设备归属字段、序列号、备注、底部说明或快捷键提示。
-  管理快捷键仍然有效，只是不在页面上展示；
+  不显示中英文“本机已禁用”、任何设备归属字段、序列号、备注、底部说明、右下角
+  快捷键提示、系统名称或状态提示。管理快捷键与警示页关机/重启快捷键仍然有效，
+  只是不在页面上展示；确认对话框只在用户主动触发时临时出现；
 - `logo_builtin=login`：警示页使用 `Login.png` 作为 LOGO，并恢复完整警示内容；
 - 登录页**始终**使用 `Login.png`，与警示页选择无关；
 - 所有 LOGO 均保持原始宽高比，按目标区域最大宽高等比缩放，不拉伸、不变形：

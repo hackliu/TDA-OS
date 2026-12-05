@@ -72,6 +72,9 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 - 设备信息面板：部门、责任人、固定资产编号、设备型号、设备密级、设备序列号、
   备注；字段可在后台逐项显示/隐藏；
 - 空字段显示 `未填写 / Not provided`；
+- 警示页关机/重启快捷键（默认 `F8` / `F6`）全局生效，按下后弹出 30 秒倒计时
+  二次确认框；`Enter` / `Y` 确认，`Esc` / `N` 或倒计时结束取消；
+- 右下角固定显示当前快捷键提示（如 `关机 F8 / 重启 F6`）和系统名称 `TDA-OS`；
 - 未连接 `TDA-DATA` 持久化分区时，底部醒目提示修改将在重启后丢失；
 - 1920×1080 设计空间按分辨率等比缩放并留边，适配 1024×768 及以上常见分辨率。
 
@@ -80,10 +83,14 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 - 警示页按管理快捷键（默认 **F2**，可在 F1–F12 中修改）进入登录页；
 - 默认密码 **`cesi@1234`**，首次登录后必须修改；
 - 密码使用随机盐 + PBKDF2-HMAC-SHA256（120000 次迭代）保存，不保存明文；
+- 完整支持 `Caps Lock`：登录密码、设备信息编辑、密码修改、安装确认等输入框
+  均按实际大小写输入，`Shift` 可临时反向；键盘指示灯同步，USB 键盘热插拔后
+  自动继承当前状态；登录页和密码框显示 Caps Lock 提示；
 - 登录失败次数、临时锁定、自动锁定时间均可配置；
 - 管理界面包含：设备信息、安全设置、显示与 LOGO、操作日志、关于；
 - 键盘操作：`↑↓` 选择、`Enter` 编辑/确认、`Tab` 切换页面、`Esc` 返回；
-- 内置拼音输入法，支持中英文混排与多音节候选。
+- 内置拼音输入法，支持中英文混排与多音节候选；中文输入法激活时，Caps Lock
+  产生的大写字母直接作为 ASCII 输入，不影响拼音与候选词选择。
 
 ### 2.3 LOGO 与 GB 声明模式
 
@@ -97,7 +104,8 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 
 - 选择 `GB.png` 时，LOGO 下方仅显示：
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
-- GB 模式下管理快捷键仍然有效，但页面上不显示任何快捷键提示；
+- GB 模式下管理快捷键与关机/重启快捷键仍然有效，但页面上不显示任何快捷键
+  提示、系统名称或底部信息；
 - 登录页 Logo **始终**使用 `Login.png`，不受警示页选择影响；
 - 选择器显示 `● 当前 / Active` 和实时预览；切换立即生效，重启后保持；
 - 内置图损坏、自定义图无法解码或配置异常时回退到 `Logo.png` 完整模式。
@@ -124,7 +132,9 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 
 ### 2.6 其他
 
-- 操作日志：登录、失败、锁定、保存、密码修改、LOGO 切换、重启、安装；
+- “关于”页提供“关机 / Power off”：二次确认后先保存配置，再通过 ACPI 安全
+  关机；失败时显示原因并写入日志；
+- 操作日志：登录、失败、锁定、保存、密码修改、LOGO 切换、重启、关机、安装；
 - 自动锁定：管理界面无操作到时返回警示页；
 - 恢复出厂设置：删除 `TDA-DATA:/tda/config.ini` 后重启；
 - 无网络、无 shell、无包管理器、无远程管理接口。
@@ -323,8 +333,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.0.0-x86_64.iso
-sha256sum -c dist/tda-os-1.0.0-x86_64.iso.sha256
+ls -lh dist/tda-os-1.1.0-x86_64.iso
+sha256sum -c dist/tda-os-1.1.0-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -434,13 +444,16 @@ make app install init modules
 | 安全设置 | 修改密码、管理快捷键、自动锁定、失败次数、锁定时长 |
 | 显示与 LOGO | 七个字段显示/隐藏、三个内置 LOGO、自定义 LOGO、预览 |
 | 操作日志 | `/data/tda/admin.log`，支持滚动/翻页 |
-| 关于 | 版本、构建日期、分辨率、存储状态、键盘、运行时长、快捷键、只读佐证信息、重启/安装/返回 |
+| 关于 | 版本、构建日期、分辨率、存储状态、键盘、运行时长、快捷键、只读佐证信息、重启/关机/安装/返回 |
 
 默认值：
 
 | 项目 | 默认值 |
 | --- | --- |
 | 管理快捷键 | `F2`（F1–F12 可改） |
+| 警示页关机快捷键 | `F8`（F1–F12 可改，与管理/重启快捷键互斥） |
+| 警示页重启快捷键 | `F6`（F1–F12 可改，与管理/关机快捷键互斥） |
+| 关机/重启确认倒计时 | 30 秒，可取消 |
 | 管理密码 | `cesi@1234`（至少 8 位） |
 | 自动锁定 | 120 秒 |
 | 登录失败上限 / 锁定时长 | 5 次 / 60 秒 |
@@ -522,7 +535,9 @@ make clean && make iso DEV=0
 底部会显示持久化不可用提示。
 
 配置模板见 [`config/config.ini.example`](config/config.ini.example)；完整字段说明
-见 [docs/03-config-and-logo.md](docs/03-config-and-logo.md)。
+见 [docs/03-config-and-logo.md](docs/03-config-and-logo.md)。`[security]` 中的
+`shortcut`、`poweroff_shortcut`、`reboot_shortcut` 分别对应管理、警示页关机和
+警示页重启快捷键，默认 `F2` / `F8` / `F6`，三者必须互不相同。
 
 ---
 
@@ -555,7 +570,7 @@ make clean && make iso DEV=0
 - 物理机 BIOS/UEFI、USB/CD 刻录、Secure Boot 关闭流程尚未在真实硬件验收；
 - 旧版 CESI 命名的 `CESI-DATA`/`/cesi` 数据不会自动迁移到 `TDA-DATA`/`/tda`；
 - 镜像未签名，Secure Boot 开启时拒绝启动；
-- ISO 约 92 MB，包含完整内核与多控制器模块，不适合极小容量介质。
+- ISO 约 93 MiB，包含完整内核与多控制器模块，不适合极小容量介质。
 
 ---
 
@@ -563,19 +578,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.0.0-x86_64.iso`
-  - `tda-os-1.0.0-x86_64.iso.sha256`
+  - `tda-os-1.1.0-x86_64.iso`
+  - `tda-os-1.1.0-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.0.0-x86_64.iso.sha256
+sha256sum -c tda-os-1.1.0-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.0.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -645,11 +660,30 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 当前版本的开机警示标题、GB 声明文案和“关于”佐证信息是编译进镜像的，管理界面
 不提供修改入口，以避免被普通使用者篡改。需要定制时修改 `src/ui.c` 并重新构建。
 
+### Q11：警示页的关机/重启快捷键是什么？如何取消？
+
+默认 `F8` 关机、`F6` 重启。按下后出现 30 秒倒计时确认框：
+
+- `Enter` 或 `Y`：立即执行；
+- `Esc` 或 `N`：取消；
+- 30 秒内无操作：自动取消，不做任何操作。
+
+快捷键可在“安全设置”中分别修改，按 `R` 恢复默认 `F2` / `F8` / `F6`。三个
+快捷键必须互不相同。GB 声明模式只隐藏提示文字，快捷键仍然有效。
+
+### Q12：Caps Lock 为什么没有反应？密码区分大小写吗？
+
+系统支持 Caps Lock 大小写切换并同步键盘指示灯；登录页、设备信息编辑、密码
+修改和安装确认输入均生效。密码**区分大小写**：默认密码必须按 `cesi@1234`
+的小写形式输入。登录页和密码修改框在 Caps Lock 开启时会显示黄色提示。
+如果指示灯不亮，可能是键盘固件不响应 LED 输出；大小写输入本身仍然有效。
+USB 键盘热插拔后会自动继承当前 Caps Lock 状态。
+
 ---
 
 ## 16. 验收测试清单
 
-当前 v1.0.0 已完成（QEMU）：
+当前 v1.1.0 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
@@ -659,6 +693,14 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 - [x] `Login.png` 警示页完整模式；登录页固定 `Login.png`；
 - [x] 三种 LOGO 选择持久化、即时刷新、异常回退；
 - [x] `F2` + `cesi@1234` 进入管理界面；
+- [x] Caps Lock 开启时输入大写、关闭时小写，登录密码按大小写校验；
+- [x] Shift 临时反向大小写；登录页/密码修改框显示 Caps Lock 状态；
+- [x] 中文输入法激活时大写字母直接输入，小写拼音和候选词选择不受影响；
+- [x] 警示页 `F8`/`F6` 弹出 30 秒倒计时确认，确认执行、Esc 取消、超时不执行；
+- [x] 警示页右下角显示 `关机 F8 / 重启 F6` 与 `TDA-OS`，不遮挡主内容；
+- [x] GB 声明模式隐藏快捷键提示和系统名称，但 `F2`/`F8`/`F6` 仍然有效；
+- [x] 安全设置可修改三个快捷键、`R` 恢复默认，重启后保持；
+- [x] “关于”页关机二次确认，取消不执行；确认后保存配置并安全关机；
 - [x] 修改设备信息/密码/快捷键/自动锁定并持久化；
 - [x] “关于”页只读 `刘大硕 BI1IHA`；
 - [x] 安装器枚举 NVMe/SATA/PVSCSI/LSI/USB/virtio；
@@ -668,6 +710,8 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 
 待现场验收：
 
+- [ ] 真实键盘 Caps Lock 指示灯状态（QEMU 不呈现键盘 LED）；
+- [ ] USB 键盘热插拔后 Caps Lock 指示灯继承；
 - [ ] 真实 VMware Workstation/ESXi（SATA/NVMe/LSI/PVSCSI）；
 - [ ] 物理机 BIOS/UEFI、USB/CD 刻录；
 - [ ] Secure Boot 关闭流程或自定义签名；
@@ -682,6 +726,7 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.1.0 | 2026-12-06 | Caps Lock/指示灯、中文输入法配合；警示页 F8 关机/F6 重启二次确认与右下角提示；关于页安全关机；快捷键可配置与恢复默认 |
 | v1.0.0 | 2026-12-06 | 首个公开版本：警示页、管理界面、三 LOGO/GB 声明、关于佐证、硬盘安装、BIOS/UEFI |
 
 详细变更见 [CHANGELOG.md](CHANGELOG.md) 和 GitHub Releases。
@@ -724,6 +769,14 @@ Key features:
 - Three built-in logos: default `Logo.png`, GB 46864-2025 declaration mode
   `GB.png` (only the logo and the declaration are shown), and `Login.png`
   (warning-page full mode and fixed login-page logo).
+- Full Caps Lock support with keyboard LED synchronisation, Shift inversion,
+  case-sensitive passwords, and on-screen Caps Lock hints.
+- Warning-page power-off (`F8`) and restart (`F6`) hotkeys with a 30-second
+  confirmation countdown; the bottom-right corner shows the configured
+  shortcuts and `TDA-OS` (both hidden in GB declaration mode while the hotkeys
+  remain active).
+- About-page “Power off” action with confirmation, configuration save, safe
+  ACPI shutdown, and explicit failure reporting.
 - Persistent FAT32 `TDA-DATA` partition for device info, PBKDF2 password hash,
   logs, and logos.
 - Install-to-disk with GPT, BIOS boot, EFI System Partition, and `TDA-DATA`;

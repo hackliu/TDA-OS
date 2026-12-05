@@ -115,6 +115,8 @@ void config_defaults(Config *cfg)
         cfg->show[i] = 1;
     }
     strcpy(cfg->shortcut, "F2");
+    strcpy(cfg->poweroff_shortcut, "F8");
+    strcpy(cfg->reboot_shortcut, "F6");
     cfg->timeout_sec = 120;
     cfg->max_fails = 5;
     cfg->lock_sec = 60;
@@ -217,6 +219,20 @@ int config_load(Config *cfg, const char *path)
             } else {
                 bad = 1;
             }
+        } else if (sec == SEC_SECURITY && strcmp(key, "poweroff_shortcut") == 0) {
+            if (config_shortcut_from_name(value) > 0) {
+                snprintf(cfg->poweroff_shortcut, sizeof(cfg->poweroff_shortcut),
+                         "%s", value);
+            } else {
+                bad = 1;
+            }
+        } else if (sec == SEC_SECURITY && strcmp(key, "reboot_shortcut") == 0) {
+            if (config_shortcut_from_name(value) > 0) {
+                snprintf(cfg->reboot_shortcut, sizeof(cfg->reboot_shortcut),
+                         "%s", value);
+            } else {
+                bad = 1;
+            }
         } else if (sec == SEC_SECURITY && strcmp(key, "timeout") == 0) {
             int v = atoi(value);
             cfg->timeout_sec = v < 30 ? 30 : (v > 3600 ? 3600 : v);
@@ -276,6 +292,10 @@ int config_load(Config *cfg, const char *path)
     if (bad) {
         return -1;
     }
+    /* Older configs predate the warning-page shortcuts.  Keep a value chosen
+       by the administrator for the admin key and move the new actions to the
+       first free function key instead of rejecting the whole config. */
+    config_shortcuts_sanitize(cfg);
     uint8_t salt[16], hash[32];
     if (hex_decode(cfg->pw_salt, salt, 16) < 0 ||
         hex_decode(cfg->pw_hash, hash, 32) < 0) {
@@ -309,9 +329,11 @@ int config_save(Config *cfg)
     }
     char b[512];
     str_append_cstr(&out, "\n[security]\n");
-    snprintf(b, sizeof(b), "shortcut=%s\ntimeout=%d\nmax_fails=%d\nlock_seconds=%d\n"
+    snprintf(b, sizeof(b), "shortcut=%s\npoweroff_shortcut=%s\nreboot_shortcut=%s\n"
+             "timeout=%d\nmax_fails=%d\nlock_seconds=%d\n"
              "pw_salt=%s\npw_hash=%s\npw_iter=%d\n",
-             cfg->shortcut, cfg->timeout_sec, cfg->max_fails, cfg->lock_sec,
+             cfg->shortcut, cfg->poweroff_shortcut, cfg->reboot_shortcut,
+             cfg->timeout_sec, cfg->max_fails, cfg->lock_sec,
              cfg->pw_salt, cfg->pw_hash, cfg->pw_iter);
     str_append_cstr(&out, b);
     str_append_cstr(&out, "\n[appearance]\nlogo=");
@@ -330,6 +352,18 @@ int config_save(Config *cfg)
 
 int config_validate(const Config *cfg, int *bad_field, char *err, size_t errn)
 {
+    int admin = config_shortcut_from_name(cfg->shortcut);
+    int poweroff = config_shortcut_from_name(cfg->poweroff_shortcut);
+    int reboot = config_shortcut_from_name(cfg->reboot_shortcut);
+    if (admin < 1 || poweroff < 1 || reboot < 1) {
+        snprintf(err, errn, "快捷键必须为 F1–F12 / Shortcuts must be F1–F12");
+        return -1;
+    }
+    if (admin == poweroff || admin == reboot || poweroff == reboot) {
+        snprintf(err, errn,
+                 "管理、关机、重启快捷键不能重复 / Shortcut keys must be distinct");
+        return -1;
+    }
     for (int i = 0; i < FLD_COUNT; i++) {
         const char *v = cfg->field[i] ? cfg->field[i] : "";
         if (config_field_required(i) && is_blank_utf8(v)) {
@@ -447,4 +481,68 @@ const char *config_shortcut_name(int index)
         return "F2";
     }
     return names[index];
+}
+
+static const char *shortcut_for_role(const Config *cfg, int role)
+{
+    if (role == TDA_SHORTCUT_POWEROFF) {
+        return cfg->poweroff_shortcut;
+    }
+    if (role == TDA_SHORTCUT_REBOOT) {
+        return cfg->reboot_shortcut;
+    }
+    return cfg->shortcut;
+}
+
+int config_shortcut_conflict(const Config *cfg, int role, int index)
+{
+    for (int r = 0; r <= TDA_SHORTCUT_REBOOT; r++) {
+        if (r == role) {
+            continue;
+        }
+        if (config_shortcut_from_name(shortcut_for_role(cfg, r)) == index) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void config_shortcuts_sanitize(Config *cfg)
+{
+    int admin = config_shortcut_from_name(cfg->shortcut);
+    int poweroff = config_shortcut_from_name(cfg->poweroff_shortcut);
+    int reboot = config_shortcut_from_name(cfg->reboot_shortcut);
+    if (admin < 1) {
+        admin = 2;
+    }
+    if (poweroff < 1) {
+        poweroff = 8;
+    }
+    if (reboot < 1) {
+        reboot = 6;
+    }
+    if (poweroff == admin) {
+        poweroff = 0;
+    }
+    if (reboot == admin || reboot == poweroff) {
+        reboot = 0;
+    }
+    if (poweroff == 0) {
+        poweroff = 8;
+        while (poweroff == admin || poweroff == reboot) {
+            poweroff = poweroff % 12 + 1;
+        }
+    }
+    if (reboot == 0) {
+        reboot = 6;
+        while (reboot == admin || reboot == poweroff) {
+            reboot = reboot % 12 + 1;
+        }
+    }
+    snprintf(cfg->shortcut, sizeof(cfg->shortcut), "%s",
+             config_shortcut_name(admin));
+    snprintf(cfg->poweroff_shortcut, sizeof(cfg->poweroff_shortcut), "%s",
+             config_shortcut_name(poweroff));
+    snprintf(cfg->reboot_shortcut, sizeof(cfg->reboot_shortcut), "%s",
+             config_shortcut_name(reboot));
 }

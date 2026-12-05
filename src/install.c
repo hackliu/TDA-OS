@@ -825,6 +825,10 @@ static void render(Inst *in)
         gfx_outline_round(&in->g, TX(in, bx), TY(in, by), TS(in, 620), TS(in, 74),
                           TS(in, 10), TS(in, 2), COL_BLUE);
         text(in, bx + 24, by + 50, 30, COL_TEXT, in->confirm);
+        if (input_caps_lock(in->input)) {
+            text(in, 970, 680, 18, COL_AMBER,
+                 "Caps Lock 已开启；确认字母自动大写 / Caps Lock ON; letters are capitalised");
+        }
         text(in, 320, 770, 18, COL_DIM, "安装日志 / Install log:");
         text_clip(in, 560, 770, 18, COL_DIM, in->log_path, 560, 1680);
         text(in, 320, 830, 21, COL_DIM,

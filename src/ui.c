@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/reboot.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -24,7 +25,7 @@
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.0.0"
+#define TDA_VERSION "1.1.0"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__
@@ -81,10 +82,17 @@ typedef enum {
     MODAL_MESSAGE,
     MODAL_CONFIRM_SAVE,
     MODAL_CONFIRM_REBOOT,
+    MODAL_CONFIRM_POWEROFF,
+    MODAL_WARN_POWEROFF,
+    MODAL_WARN_REBOOT,
     MODAL_PASSWORD,
     MODAL_LOGO,
     MODAL_EXIT_DIRTY
 } Modal;
+
+#define SEC_ROWS 7
+#define ABOUT_ACTIONS 4
+#define WARN_CONFIRM_SECONDS 30
 
 typedef struct Ui Ui;
 
@@ -104,6 +112,7 @@ struct Ui {
     Tab tab;
     int quit;
     int reboot;
+    int poweroff;
     int install;
     int needs_render;
 
@@ -112,6 +121,7 @@ struct Ui {
     uint64_t lock_deadline;
     uint64_t login_deadline;
     uint64_t lockout_until;
+    uint64_t warn_deadline;
     uint64_t toast_until;
     char toast[256];
     uint32_t toast_color;
@@ -659,6 +669,73 @@ static void do_reboot(Ui *u)
     u->quit = 1;
 }
 
+static void request_poweroff(Ui *u)
+{
+    set_modal(u, MODAL_CONFIRM_POWEROFF, "关机 / Power off",
+              "确认关闭本机？关闭前会先保存当前配置，然后安全切断电源。\n"
+              "Power off this device? Configuration is saved before shutdown.");
+}
+
+static void do_poweroff(Ui *u)
+{
+    storage_log(u->cfg, "管理员请求关闭设备");
+    sync();
+    /* Running as root in the initial PID namespace: ask the kernel to power
+       the machine off directly so a failure can still be reported. */
+    if (reboot(RB_POWER_OFF) < 0) {
+        int e = errno;
+        storage_log(u->cfg, "关机失败: %s", strerror(e));
+        set_modal(u, MODAL_MESSAGE, "关机失败 / Power-off failed",
+                  "系统无法关闭电源，可能是固件未提供 ACPI 关机支持。\n"
+                  "请长按电源键关机，或检查 BIOS/UEFI 电源管理设置。\n"
+                  "Unable to power off. Check ACPI/firmware power management.");
+        toast(u, COL_ACCENT, "关机失败 / Power-off failed");
+        return;
+    }
+    u->poweroff = 1;
+    u->quit = 1;
+}
+
+static void request_warning_action(Ui *u, int poweroff)
+{
+    if (u->modal != MODAL_NONE) {
+        return;
+    }
+    if (poweroff) {
+        set_modal(u, MODAL_WARN_POWEROFF, "确认关机 / Confirm power-off",
+                  "警示页关机快捷键已触发。");
+    } else {
+        set_modal(u, MODAL_WARN_REBOOT, "确认重启 / Confirm restart",
+                  "警示页重启快捷键已触发。");
+    }
+    u->warn_deadline = u->now_ms + (uint64_t)WARN_CONFIRM_SECONDS * 1000u;
+    storage_log(u->cfg, "警示页快捷键请求%s，等待确认",
+                poweroff ? "关机" : "重启");
+}
+
+static void confirm_warning_action(Ui *u, int poweroff)
+{
+    if (poweroff) {
+        storage_log(u->cfg, "警示页确认关机");
+        sync();
+        if (reboot(RB_POWER_OFF) < 0) {
+            int e = errno;
+            storage_log(u->cfg, "警示页关机失败: %s", strerror(e));
+            set_modal(u, MODAL_MESSAGE, "关机失败 / Power-off failed",
+                      "系统无法关闭电源，可能是固件未提供 ACPI 关机支持。\n"
+                      "请长按电源键关机，或检查 BIOS/UEFI 电源管理设置。\n"
+                      "Unable to power off. Check ACPI/firmware power management.");
+            return;
+        }
+        u->poweroff = 1;
+        u->quit = 1;
+    } else {
+        do_reboot(u);
+        u->screen = SCR_WARNING;
+        /* do_reboot exits the UI loop; PID 1 performs the actual reboot. */
+    }
+}
+
 static void do_install(Ui *u)
 {
     storage_log(u->cfg, "管理员请求安装系统到硬盘");
@@ -875,16 +952,23 @@ static void render_warning(Ui *u)
                          fld == FLD_NOTE ? 3 : 2);
     }
 
-    txt_center(u, 960, 1028, 24, COL_MUTED,
+    txt_center(u, 960, 1004, 22, COL_MUTED,
                "如需恢复使用，请联系信息管理部门 · Contact IT asset management to restore this device");
 
     if (!u->st->persistent) {
-        txt_center(u, 960, 1062, 17, COL_AMBER,
-                   "持久化存储未就绪：管理界面修改将在重启后丢失 / Persistence unavailable: changes will not survive reboot");
+        txt_center(u, 960, 1038, 17, COL_AMBER,
+                   "持久化存储未就绪：管理界面修改将在重启后丢失");
+        txt_center(u, 960, 1058, 15, COL_AMBER,
+                   "Persistence unavailable: changes will not survive reboot");
     }
 
-    txt(u, 54, 1062, 17, COL_DIM, "受控设备 / MANAGED DEVICE");
-    txt_right(u, 1866, 1062, 17, COL_DIM, "TDA-OS");
+    txt(u, 54, 1004, 17, COL_DIM, "受控设备 / MANAGED DEVICE");
+
+    char hint[96];
+    snprintf(hint, sizeof(hint), "关机 %s / 重启 %s",
+             u->cfg->poweroff_shortcut, u->cfg->reboot_shortcut);
+    txt_right(u, 1866, 1006, 18, COL_WHITE_DIM, hint);
+    txt_right(u, 1866, 1050, 20, COL_TEXT, "TDA-OS");
 }
 
 /* ------------------------------------------------------------------ */
@@ -932,13 +1016,17 @@ static void render_login(Ui *u)
         gfx_fill(&u->g, x, Sy(u, 500), Ss(u, 2), Ss(u, 40), COL_TEXT);
     }
 
+    if (input_caps_lock(u->input)) {
+        txt_center(u, 960, 590, 17, COL_AMBER,
+                   "Caps Lock 已开启：密码区分大小写 / Caps Lock is ON; passwords are case-sensitive");
+    }
     if (u->login_err[0]) {
-        txt_center(u, 960, 610, 22, COL_ACCENT, u->login_err);
+        txt_center(u, 960, 622, 22, COL_ACCENT, u->login_err);
     }
     if (u->fails > 0) {
         char b[128];
         snprintf(b, sizeof(b), "连续失败 %d / %d 次", u->fails, u->cfg->max_fails);
-        txt_center(u, 960, 646, 19, COL_AMBER, b);
+        txt_center(u, 960, 658, 19, COL_AMBER, b);
     }
     txt_center(u, 960, 704, 20, COL_DIM,
                "Enter 登录 · Esc 返回警示页 / Enter to sign in · Esc to return");
@@ -1180,33 +1268,72 @@ static void render_info_tab(Ui *u)
 /* Admin: security tab                                                */
 /* ------------------------------------------------------------------ */
 
+static void sec_adjust_shortcut(Ui *u, int role, int dir)
+{
+    const char *cur = role == TDA_SHORTCUT_POWEROFF ? u->cfg->poweroff_shortcut
+                    : role == TDA_SHORTCUT_REBOOT ? u->cfg->reboot_shortcut
+                                                  : u->cfg->shortcut;
+    int idx = config_shortcut_from_name(cur);
+    if (idx < 1) {
+        idx = role == TDA_SHORTCUT_POWEROFF ? 8
+            : role == TDA_SHORTCUT_REBOOT ? 6 : 2;
+    }
+    for (int tries = 0; tries < 12; tries++) {
+        idx += dir;
+        if (idx < 1) idx = 12;
+        if (idx > 12) idx = 1;
+        if (!config_shortcut_conflict(u->cfg, role, idx)) {
+            break;
+        }
+    }
+    const char *name = config_shortcut_name(idx);
+    if (role == TDA_SHORTCUT_POWEROFF) {
+        snprintf(u->cfg->poweroff_shortcut, sizeof(u->cfg->poweroff_shortcut), "%s", name);
+    } else if (role == TDA_SHORTCUT_REBOOT) {
+        snprintf(u->cfg->reboot_shortcut, sizeof(u->cfg->reboot_shortcut), "%s", name);
+    } else {
+        snprintf(u->cfg->shortcut, sizeof(u->cfg->shortcut), "%s", name);
+    }
+    char msg[128];
+    snprintf(msg, sizeof(msg), "%s快捷键设置为 %s",
+             role == TDA_SHORTCUT_POWEROFF ? "警示页关机" :
+             role == TDA_SHORTCUT_REBOOT ? "警示页重启" : "进入管理", name);
+    security_changed(u, msg);
+}
+
+static void reset_shortcuts(Ui *u)
+{
+    snprintf(u->cfg->shortcut, sizeof(u->cfg->shortcut), "%s", "F2");
+    snprintf(u->cfg->poweroff_shortcut, sizeof(u->cfg->poweroff_shortcut), "%s", "F8");
+    snprintf(u->cfg->reboot_shortcut, sizeof(u->cfg->reboot_shortcut), "%s", "F6");
+    config_shortcuts_sanitize(u->cfg);
+    security_changed(u, "快捷键已恢复默认值 F2 / F8 / F6");
+    toast(u, COL_GREEN, "已恢复默认快捷键 F2 / F8 / F6");
+}
+
 static void sec_adjust(Ui *u, int dir)
 {
     char msg[128];
     if (u->sec_sel == 1) {
-        int idx = config_shortcut_from_name(u->cfg->shortcut);
-        if (idx < 1) idx = 2;
-        idx += dir;
-        if (idx < 1) idx = 12;
-        if (idx > 12) idx = 1;
-        snprintf(u->cfg->shortcut, sizeof(u->cfg->shortcut), "%s",
-                 config_shortcut_name(idx));
-        snprintf(msg, sizeof(msg), "快捷键已设置为 %s", u->cfg->shortcut);
-        security_changed(u, msg);
+        sec_adjust_shortcut(u, TDA_SHORTCUT_ADMIN, dir);
     } else if (u->sec_sel == 2) {
+        sec_adjust_shortcut(u, TDA_SHORTCUT_POWEROFF, dir);
+    } else if (u->sec_sel == 3) {
+        sec_adjust_shortcut(u, TDA_SHORTCUT_REBOOT, dir);
+    } else if (u->sec_sel == 4) {
         u->cfg->timeout_sec += dir * 30;
         if (u->cfg->timeout_sec < 30) u->cfg->timeout_sec = 30;
         if (u->cfg->timeout_sec > 1800) u->cfg->timeout_sec = 1800;
         reset_lock_timer(u);
         snprintf(msg, sizeof(msg), "自动锁定时间设置为 %d 秒", u->cfg->timeout_sec);
         security_changed(u, msg);
-    } else if (u->sec_sel == 3) {
+    } else if (u->sec_sel == 5) {
         u->cfg->max_fails += dir;
         if (u->cfg->max_fails < 3) u->cfg->max_fails = 3;
         if (u->cfg->max_fails > 10) u->cfg->max_fails = 10;
         snprintf(msg, sizeof(msg), "失败锁定次数设置为 %d", u->cfg->max_fails);
         security_changed(u, msg);
-    } else if (u->sec_sel == 4) {
+    } else if (u->sec_sel == 6) {
         u->cfg->lock_sec += dir * 10;
         if (u->cfg->lock_sec < 10) u->cfg->lock_sec = 10;
         if (u->cfg->lock_sec > 600) u->cfg->lock_sec = 600;
@@ -1218,10 +1345,19 @@ static void sec_adjust(Ui *u, int dir)
 static void render_security_tab(Ui *u)
 {
     draw_content_header(u, "安全设置", "Security settings", "修改后立即保存 / Saved immediately");
-    int top = 248;
-    int h = 84;
-    int gap = 10;
-    for (int i = 0; i < 5; i++) {
+    int top = 246;
+    int h = 72;
+    int gap = 8;
+    static const char *const zh[SEC_ROWS] = {
+        "管理密码", "进入管理快捷键", "警示页关机快捷键", "警示页重启快捷键",
+        "自动锁定时间", "登录失败次数", "失败锁定时长"
+    };
+    static const char *const en[SEC_ROWS] = {
+        "Administrator password", "Admin shortcut", "Warning power-off shortcut",
+        "Warning restart shortcut", "Auto-lock timeout", "Failed login attempts",
+        "Lockout duration"
+    };
+    for (int i = 0; i < SEC_ROWS; i++) {
         int y = top + i * (h + gap);
         int selected = (u->sec_sel == i);
         gfx_fill_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1474), Ss(u, h),
@@ -1229,48 +1365,45 @@ static void render_security_tab(Ui *u)
         if (selected) {
             gfx_outline_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1474),
                               Ss(u, h), Ss(u, 10), Ss(u, 2), COL_BLUE);
-            gfx_fill(&u->g, Sx(u, 392), Sy(u, y + 10), Ss(u, 4), Ss(u, h - 20), COL_BLUE);
+            gfx_fill(&u->g, Sx(u, 392), Sy(u, y + 8), Ss(u, 4), Ss(u, h - 16), COL_BLUE);
         }
-        static const char *const zh[5] = {
-            "管理密码", "进入管理快捷键", "自动锁定时间", "登录失败次数", "失败锁定时长"
-        };
-        static const char *const en[5] = {
-            "Administrator password", "Admin shortcut key", "Auto-lock timeout",
-            "Failed login attempts", "Lockout duration"
-        };
-        txt(u, 430, y + 38, 26, selected ? COL_TEXT : COL_WHITE_DIM, zh[i]);
-        txt(u, 430, y + 63, 15, COL_DIM, en[i]);
+        txt(u, 430, y + 32, 24, selected ? COL_TEXT : COL_WHITE_DIM, zh[i]);
+        txt(u, 430, y + 56, 14, COL_DIM, en[i]);
 
         char val[128];
         if (i == 0) {
             snprintf(val, sizeof(val), "••••••••   Enter 修改 / Change");
         } else if (i == 1) {
-            snprintf(val, sizeof(val), "◀  %s  ▶", u->cfg->shortcut);
+            snprintf(val, sizeof(val), "←  %s  →", u->cfg->shortcut);
         } else if (i == 2) {
-            snprintf(val, sizeof(val), "◀  %d 秒  ▶", u->cfg->timeout_sec);
+            snprintf(val, sizeof(val), "←  %s  →", u->cfg->poweroff_shortcut);
         } else if (i == 3) {
-            snprintf(val, sizeof(val), "◀  %d 次  ▶", u->cfg->max_fails);
+            snprintf(val, sizeof(val), "←  %s  →", u->cfg->reboot_shortcut);
+        } else if (i == 4) {
+            snprintf(val, sizeof(val), "←  %d 秒  →", u->cfg->timeout_sec);
+        } else if (i == 5) {
+            snprintf(val, sizeof(val), "←  %d 次  →", u->cfg->max_fails);
         } else {
-            snprintf(val, sizeof(val), "◀  %d 秒  ▶", u->cfg->lock_sec);
+            snprintf(val, sizeof(val), "←  %d 秒  →", u->cfg->lock_sec);
         }
-        txt_right(u, 1800, y + 52, 27, COL_TEXT, val);
+        txt_right(u, 1800, y + 44, 25, COL_TEXT, val);
     }
 
-    int y = 248 + 5 * (h + gap) + 26;
-    txt(u, 392, y, 20, COL_MUTED,
-        "密码使用 PBKDF2-HMAC-SHA256 加盐哈希存储，不保存明文。");
-    txt(u, 392, y + 28, 20, COL_MUTED,
-        "Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes, never in plaintext.");
+    int y = top + SEC_ROWS * (h + gap) + 18;
+    txt(u, 392, y, 18, COL_MUTED,
+        "三个快捷键必须互不相同；警示页关机/重启均需二次确认。默认 F2 / F8 / F6。");
+    txt(u, 392, y + 24, 17, COL_MUTED,
+        "Caps Lock 在登录密码、管理编辑框和确认输入中均区分大小写。");
     if (config_is_default_password(u->cfg)) {
-        txt(u, 392, y + 70, 22, COL_AMBER,
-            "⚠ 当前仍使用默认密码，请立即修改 / Default password is still in use");
+        txt(u, 392, y + 54, 20, COL_AMBER,
+            "! 当前仍使用默认密码，请立即修改 / Default password is still in use");
     }
     if (u->cfg->ram_mode) {
-        txt(u, 392, y + 102, 19, COL_AMBER,
+        txt(u, 392, y + 82, 17, COL_AMBER,
             "未连接持久化存储：密码修改仅在本机本次运行有效 / No persistent storage");
     }
     draw_footer_hints(u,
-        "↑↓ 选择 · ←→ 调整 · Enter 修改密码 · Tab 切换页面 · Esc 返回");
+        "↑↓ 选择 · ←→ 调整 · R 恢复默认快捷键 · Enter 修改密码 · Tab 切换");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1561,22 +1694,31 @@ static void render_about_tab(Ui *u)
     txt(u, 900, y, 24, COL_TEXT, "刘大硕 BI1IHA");
     txt_right(u, 1804, y, 16, COL_DIM, "只读 / Read-only");
 
-    int ay = 790;
-    static const char *const actions[3] = {
+    int ay = 744;
+    static const char *const actions[ABOUT_ACTIONS] = {
         "重启设备 / Reboot device",
+        "关机 / Power off",
         "安装到硬盘 / Install to disk",
         "返回警示页 / Return to warning page"
     };
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < ABOUT_ACTIONS; i++) {
         int selected = (u->about_sel == i);
-        gfx_fill_round(&u->g, Sx(u, 392), Sy(u, ay + i * 74), Ss(u, 780), Ss(u, 60),
-                       Ss(u, 10), selected ? COL_PANEL2 : 0xFF0A111Du);
-        if (selected) {
-            gfx_outline_round(&u->g, Sx(u, 392), Sy(u, ay + i * 74), Ss(u, 780),
-                              Ss(u, 60), Ss(u, 10), Ss(u, 2), COL_BLUE);
-        }
-        txt(u, 424, ay + i * 74 + 39, 22, selected ? COL_TEXT : COL_WHITE_DIM,
+        int danger = (i == 1);
+        int ry = ay + i * 58;
+        gfx_fill_round(&u->g, Sx(u, 392), Sy(u, ry), Ss(u, 780), Ss(u, 52),
+                       Ss(u, 10), danger ? 0xFF2A1218u
+                                         : (selected ? COL_PANEL2 : 0xFF0A111Du));
+        gfx_outline_round(&u->g, Sx(u, 392), Sy(u, ry), Ss(u, 780), Ss(u, 52),
+                          Ss(u, 10), Ss(u, selected ? 2 : 1),
+                          selected ? COL_BLUE
+                                   : (danger ? COL_ACCENT_DARK : COL_BORDER));
+        txt(u, 424, ry + 34, 22, danger ? 0xFFFF8A96u
+                                        : (selected ? COL_TEXT : COL_WHITE_DIM),
             actions[i]);
+        if (danger) {
+            txt_right(u, 1140, ry + 34, 15, COL_ACCENT,
+                      "高风险 · 先保存配置 / Caution");
+        }
     }
     draw_footer_hints(u, "↑↓ 选择 · Enter 执行 · Tab 切换页面 · Esc 返回");
 }
@@ -1588,6 +1730,32 @@ static void render_about_tab(Ui *u)
 static void render_modal(Ui *u)
 {
     gfx_fill(&u->g, 0, 0, u->g.w, u->g.h, 0xA6000000u);
+    if (u->modal == MODAL_WARN_POWEROFF || u->modal == MODAL_WARN_REBOOT) {
+        int poweroff = (u->modal == MODAL_WARN_POWEROFF);
+        uint32_t danger = poweroff ? COL_ACCENT : COL_AMBER;
+        int x = 540, y = 292, w = 840, h = 496;
+        gfx_fill_round(&u->g, Sx(u, x), Sy(u, y), Ss(u, w), Ss(u, h),
+                       Ss(u, 26), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, x), Sy(u, y), Ss(u, w), Ss(u, h),
+                          Ss(u, 26), Ss(u, 3), danger);
+        txt_center(u, 960, y + 84, 38, COL_TEXT, u->modal_title);
+        txt_center(u, 960, y + 148, 24, COL_WHITE_DIM,
+                   poweroff ? "操作类型：关机 / Action: Power off"
+                            : "操作类型：重启 / Action: Restart");
+        uint64_t left = u->warn_deadline > u->now_ms
+                        ? (u->warn_deadline - u->now_ms + 999) / 1000 : 0;
+        char sec[32];
+        snprintf(sec, sizeof(sec), "%llu", (unsigned long long)left);
+        txt_center(u, 960, y + 282, 92, danger, sec);
+        txt_center(u, 960, y + 322, 20, COL_MUTED,
+                   "秒后自动取消 / seconds until automatic cancel");
+        txt_center(u, 960, y + 390, 22, COL_TEXT,
+                   poweroff ? "[Enter / Y] 立即关机    [Esc / N] 取消"
+                            : "[Enter / Y] 立即重启    [Esc / N] 取消");
+        txt_center(u, 960, y + 432, 17, COL_DIM,
+                   "倒计时结束或取消均不会执行操作 / Timeout or cancel performs no action");
+        return;
+    }
     if (u->modal == MODAL_LOGO) {
         gfx_fill_round(&u->g, Sx(u, 360), Sy(u, 150), Ss(u, 1200), Ss(u, 780),
                        Ss(u, 24), COL_PANEL);
@@ -1613,7 +1781,6 @@ static void render_modal(Ui *u)
                   : i == 2
                     ? "内置 Login.png · 完整警示 / Login.png"
                     : u->logo_names[i];
-            int custom = i >= 3;
             int active = logo_item_is_active(u, i);
             txt_clip_px(u, Sx(u, 428), Sy(u, y + 39), Ss(u, 20),
                         selected ? COL_TEXT : COL_WHITE_DIM, name,
@@ -1688,6 +1855,10 @@ static void render_modal(Ui *u)
         if (u->modal_err[0]) {
             txt_center(u, 960, 704, 20, COL_ACCENT, u->modal_err);
         }
+        if (input_caps_lock(u->input)) {
+            txt_center(u, 960, 676, 17, COL_AMBER,
+                       "Caps Lock 已开启：密码区分大小写 / Caps Lock is ON; case-sensitive");
+        }
         txt_center(u, 960, 750, 17, COL_DIM,
                    "至少 8 位，包含字母和数字等两类字符 / At least 8 chars, two character classes");
         txt_center(u, 960, 812, 18, COL_DIM,
@@ -1761,13 +1932,28 @@ static void render(Ui *u)
 /* Key handling                                                       */
 /* ------------------------------------------------------------------ */
 
-static int shortcut_event(Ui *u)
+static int named_shortcut_event(const char *name, int fallback)
 {
-    int n = config_shortcut_from_name(u->cfg->shortcut);
+    int n = config_shortcut_from_name(name);
     if (n < 1) {
-        n = 2;
+        n = fallback;
     }
     return KE_F1 + (n - 1);
+}
+
+static int shortcut_event(Ui *u)
+{
+    return named_shortcut_event(u->cfg->shortcut, 2);
+}
+
+static int poweroff_event(Ui *u)
+{
+    return named_shortcut_event(u->cfg->poweroff_shortcut, 8);
+}
+
+static int reboot_event(Ui *u)
+{
+    return named_shortcut_event(u->cfg->reboot_shortcut, 6);
 }
 
 static void start_login(Ui *u)
@@ -1891,7 +2077,15 @@ static void handle_edit_key(Ui *u, KeyEvent *ev)
     }
     if (ime_visible(&u->ime)) {
         if (ev->type == KE_CHAR && is_letter(ev->ch)) {
-            ime_input_letter(&u->ime, (char)ev->ch);
+            /* Caps Lock / Shift produce uppercase ASCII; bypass pinyin so
+               mixed-case text can be typed without leaving Chinese mode. */
+            if (ev->ch >= 'A' && ev->ch <= 'Z') {
+                commit_raw_ime(u);
+                char b[2] = {(char)ev->ch, 0};
+                edit_insert_raw(u, b, 1);
+            } else {
+                ime_input_letter(&u->ime, (char)ev->ch);
+            }
             u->needs_render = 1;
             return;
         }
@@ -1968,7 +2162,12 @@ static void handle_edit_key(Ui *u, KeyEvent *ev)
     switch (ev->type) {
     case KE_CHAR:
         if (u->ime.enabled && is_letter(ev->ch)) {
-            ime_input_letter(&u->ime, (char)ev->ch);
+            if (ev->ch >= 'A' && ev->ch <= 'Z') {
+                char b[2] = {(char)ev->ch, 0};
+                edit_insert_raw(u, b, 1);
+            } else {
+                ime_input_letter(&u->ime, (char)ev->ch);
+            }
         } else if (is_ascii_printable(ev->ch)) {
             char b[2] = {(char)ev->ch, 0};
             edit_insert_raw(u, b, 1);
@@ -2059,6 +2258,24 @@ static void handle_modal_key(Ui *u, KeyEvent *ev)
             do_reboot(u);
         } else if (ev->type == KE_ESC || (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
             close_modal(u);
+        }
+        return;
+    }
+    if (u->modal == MODAL_CONFIRM_POWEROFF) {
+        if (ev->type == KE_ENTER || (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            close_modal(u);
+            /* Powering off must not lose unsaved administration changes. */
+            if (perform_save(u, 1) == 0) {
+                do_poweroff(u);
+            } else {
+                set_modal(u, MODAL_MESSAGE, "关机已取消 / Power-off cancelled",
+                          "配置保存失败，未执行关机。请检查持久化存储后重试。\n"
+                          "Configuration could not be saved; the device was not powered off.");
+                storage_log(u->cfg, "关机已取消：配置保存失败");
+            }
+        } else if (ev->type == KE_ESC || (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            close_modal(u);
+            storage_log(u->cfg, "管理员取消关机");
         }
         return;
     }
@@ -2213,10 +2430,13 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
 
     if (u->tab == TAB_SECURITY) {
         if (ev->type == KE_UP) {
-            u->sec_sel = (u->sec_sel + 4) % 5;
+            u->sec_sel = (u->sec_sel + SEC_ROWS - 1) % SEC_ROWS;
             u->needs_render = 1;
         } else if (ev->type == KE_DOWN) {
-            u->sec_sel = (u->sec_sel + 1) % 5;
+            u->sec_sel = (u->sec_sel + 1) % SEC_ROWS;
+            u->needs_render = 1;
+        } else if (ev->type == KE_CHAR && (ev->ch == 'r' || ev->ch == 'R')) {
+            reset_shortcuts(u);
             u->needs_render = 1;
         } else if (ev->type == KE_LEFT) {
             sec_adjust(u, -1);
@@ -2281,15 +2501,17 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
 
     if (u->tab == TAB_ABOUT) {
         if (ev->type == KE_UP) {
-            u->about_sel = (u->about_sel + 2) % 3;
+            u->about_sel = (u->about_sel + ABOUT_ACTIONS - 1) % ABOUT_ACTIONS;
             u->needs_render = 1;
         } else if (ev->type == KE_DOWN) {
-            u->about_sel = (u->about_sel + 1) % 3;
+            u->about_sel = (u->about_sel + 1) % ABOUT_ACTIONS;
             u->needs_render = 1;
         } else if (ev->type == KE_ENTER) {
             if (u->about_sel == 0) {
                 request_reboot(u);
             } else if (u->about_sel == 1) {
+                request_poweroff(u);
+            } else if (u->about_sel == 2) {
                 do_install(u);
             } else {
                 back_to_warning(u, NULL);
@@ -2299,13 +2521,38 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
     }
 }
 
+static void handle_warning_key(Ui *u, KeyEvent *ev)
+{
+    if (u->modal == MODAL_WARN_POWEROFF || u->modal == MODAL_WARN_REBOOT) {
+        int poweroff = (u->modal == MODAL_WARN_POWEROFF);
+        if (ev->type == KE_ENTER ||
+            (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            close_modal(u);
+            confirm_warning_action(u, poweroff);
+        } else if (ev->type == KE_ESC ||
+                   (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            close_modal(u);
+            storage_log(u->cfg, "用户取消警示页%s", poweroff ? "关机" : "重启");
+        }
+        return;
+    }
+    if (u->modal != MODAL_NONE) {
+        return;
+    }
+    if (ev->type == shortcut_event(u)) {
+        start_login(u);
+    } else if (ev->type == poweroff_event(u)) {
+        request_warning_action(u, 1);
+    } else if (ev->type == reboot_event(u)) {
+        request_warning_action(u, 0);
+    }
+}
+
 static void handle_key(Ui *u, KeyEvent *ev)
 {
     u->now_ms = mono_ms();
     if (u->screen == SCR_WARNING) {
-        if (ev->type == shortcut_event(u)) {
-            start_login(u);
-        }
+        handle_warning_key(u, ev);
         return;
     }
     if (u->screen == SCR_LOGIN) {
@@ -2420,6 +2667,14 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
         if (u->screen == SCR_LOGIN && u->now_ms >= u->login_deadline) {
             back_to_warning(u, NULL);
         }
+        if (u->screen == SCR_WARNING &&
+            (u->modal == MODAL_WARN_POWEROFF || u->modal == MODAL_WARN_REBOOT) &&
+            u->now_ms >= u->warn_deadline) {
+            int poweroff = (u->modal == MODAL_WARN_POWEROFF);
+            close_modal(u);
+            storage_log(cfg, "警示页%s确认超时，操作自动取消",
+                        poweroff ? "关机" : "重启");
+        }
         if ((int)(u->now_ms / 250) != (int)(u->start_ms / 250)) {
             /* ensure clock/cursor refresh */
         }
@@ -2451,9 +2706,11 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
         }
     }
 
-    storage_log(cfg, "界面退出%s%s", u->reboot ? "（重启）" : "",
+    storage_log(cfg, "界面退出%s%s%s", u->reboot ? "（重启）" : "",
+                u->poweroff ? "（关机）" : "",
                 u->install ? "（进入安装程序）" : "");
     int reboot = u->reboot;
+    int poweroff = u->poweroff;
     int install = u->install;
     input_shutdown(u->input);
     font_shutdown(u->font);
@@ -2469,6 +2726,9 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
     free(u);
     if (install) {
         return 43;
+    }
+    if (poweroff) {
+        return 44;
     }
     return reboot ? 42 : 0;
 }

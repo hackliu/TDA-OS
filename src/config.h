@@ -23,6 +23,8 @@ typedef struct {
     char *field[FLD_COUNT];
     int show[FLD_COUNT];
     char shortcut[8];
+    char poweroff_shortcut[8];
+    char reboot_shortcut[8];
     int timeout_sec;
     int max_fails;
     int lock_sec;
@@ -57,5 +59,16 @@ int config_field_maxlen(int fld);
 int config_field_from_key(const char *key);
 int config_shortcut_from_name(const char *name);
 const char *config_shortcut_name(int index);
+
+enum {
+    TDA_SHORTCUT_ADMIN = 0,
+    TDA_SHORTCUT_POWEROFF,
+    TDA_SHORTCUT_REBOOT
+};
+
+/* 1 when index is already assigned to a shortcut other than `role`. */
+int config_shortcut_conflict(const Config *cfg, int role, int index);
+/* Keep admin/power-off/reboot shortcuts valid and mutually distinct. */
+void config_shortcuts_sanitize(Config *cfg);
 
 #endif

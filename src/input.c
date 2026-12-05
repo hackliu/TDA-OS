@@ -19,12 +19,15 @@
 typedef struct {
     int fd;
     char path[64];
+    char phys[64];
+    int shift, ctrl, alt;
 } InputDev;
 
 struct Input {
     InputDev devs[MAX_DEVS];
     int ndev;
-    int shift, ctrl, alt, caps;
+    int caps;
+    uint64_t last_caps_ms;
     KeyEvent queue[QUEUE_LEN];
     int qhead, qtail;
     uint64_t next_scan;
@@ -83,6 +86,73 @@ static int already_open(Input *in, const char *path)
     return 0;
 }
 
+static void read_phys(int fd, char *out, size_t n)
+{
+    out[0] = '\0';
+    char buf[64];
+    memset(buf, 0, sizeof(buf));
+    if (ioctl(fd, EVIOCGPHYS(sizeof(buf) - 1), buf) >= 0) {
+        snprintf(out, n, "%s", buf);
+    }
+}
+
+/* Some keyboards expose more than one evdev node with the same key bitmap.
+ * Grabbing both would duplicate every key press (including Caps Lock). */
+static int phys_already_open(Input *in, const char *phys)
+{
+    if (!phys[0]) {
+        return 0;
+    }
+    for (int i = 0; i < in->ndev; i++) {
+        if (in->devs[i].phys[0] && strcmp(in->devs[i].phys, phys) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void send_led(InputDev *dev, int code, int on)
+{
+    if (dev->fd < 0) {
+        return;
+    }
+    struct input_event ie;
+    memset(&ie, 0, sizeof(ie));
+    ie.type = EV_LED;
+    ie.code = (uint16_t)code;
+    ie.value = on ? 1 : 0;
+    if (write(dev->fd, &ie, sizeof(ie)) != (ssize_t)sizeof(ie)) {
+        return;
+    }
+    memset(&ie, 0, sizeof(ie));
+    ie.type = EV_SYN;
+    ie.code = SYN_REPORT;
+    ssize_t sent = write(dev->fd, &ie, sizeof(ie));
+    (void)sent;
+}
+
+static void apply_caps_led(Input *in)
+{
+    for (int i = 0; i < in->ndev; i++) {
+        send_led(&in->devs[i], LED_CAPSL, in->caps);
+    }
+}
+
+static void modifier_state(Input *in, int *shift, int *ctrl, int *alt)
+{
+    *shift = *ctrl = *alt = 0;
+    for (int i = 0; i < in->ndev; i++) {
+        *shift |= in->devs[i].shift;
+        *ctrl |= in->devs[i].ctrl;
+        *alt |= in->devs[i].alt;
+    }
+}
+
+int input_caps_lock(Input *in)
+{
+    return in && in->caps;
+}
+
 void input_rescan(Input *in)
 {
     for (int i = 0; i < 64 && in->ndev < MAX_DEVS; i++) {
@@ -91,7 +161,7 @@ void input_rescan(Input *in)
         if (already_open(in, path)) {
             continue;
         }
-        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) {
             continue;
         }
@@ -99,11 +169,28 @@ void input_rescan(Input *in)
             close(fd);
             continue;
         }
+        char phys[64];
+        read_phys(fd, phys, sizeof(phys));
+        if (phys_already_open(in, phys)) {
+            close(fd);
+            continue;
+        }
+        if (in->ndev == 0) {
+            unsigned char leds = 0;
+            if (ioctl(fd, EVIOCGLED(sizeof(leds)), &leds) >= 1) {
+                in->caps = (leds & LED_CAPSL) != 0;
+            }
+        }
         /* Keep the keyboard exclusively for the kiosk UI. */
         ioctl(fd, EVIOCGRAB, 1);
-        in->devs[in->ndev].fd = fd;
-        snprintf(in->devs[in->ndev].path, sizeof(in->devs[in->ndev].path), "%s", path);
+        InputDev *d = &in->devs[in->ndev];
+        memset(d, 0, sizeof(*d));
+        d->fd = fd;
+        snprintf(d->path, sizeof(d->path), "%s", path);
+        snprintf(d->phys, sizeof(d->phys), "%s", phys);
         in->ndev++;
+        /* Hot-plugged keyboards must reflect the current Caps Lock state. */
+        send_led(d, LED_CAPSL, in->caps);
     }
     in->next_scan = mono_ms() + 3000;
 }
@@ -235,26 +322,33 @@ static int function_key(int code)
     return KE_NONE;
 }
 
-static void handle_event(Input *in, const struct input_event *ie)
+static void handle_event(Input *in, int idx, const struct input_event *ie)
 {
     int code = ie->code;
     int value = ie->value;
+    InputDev *dev = &in->devs[idx];
 
     if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) {
-        in->shift = value != 0;
+        dev->shift = value != 0;
         return;
     }
     if (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL) {
-        in->ctrl = value != 0;
+        dev->ctrl = value != 0;
         return;
     }
     if (code == KEY_LEFTALT || code == KEY_RIGHTALT) {
-        in->alt = value != 0;
+        dev->alt = value != 0;
         return;
     }
     if (code == KEY_CAPSLOCK) {
         if (value == 1) {
-            in->caps = !in->caps;
+            /* Debounce duplicate event nodes belonging to one keyboard. */
+            uint64_t now = mono_ms();
+            if (now - in->last_caps_ms > 40) {
+                in->caps = !in->caps;
+                apply_caps_led(in);
+            }
+            in->last_caps_ms = now;
         }
         return;
     }
@@ -262,14 +356,16 @@ static void handle_event(Input *in, const struct input_event *ie)
         return;
     }
 
-    int shifted = in->shift ^ in->caps;
+    int shift, ctrl, alt;
+    modifier_state(in, &shift, &ctrl, &alt);
+    int shifted = shift ^ in->caps;
     KeyEvent ev = {KE_NONE, 0};
 
-    if (in->ctrl && code == KEY_SPACE) {
+    if (ctrl && code == KEY_SPACE) {
         ev.type = KE_IME_TOGGLE;
-    } else if (in->ctrl && code == KEY_S) {
+    } else if (ctrl && code == KEY_S) {
         ev.type = KE_CTRL_S;
-    } else if (in->ctrl || in->alt) {
+    } else if (ctrl || alt) {
         return;
     } else {
         switch (code) {
@@ -324,14 +420,19 @@ static void handle_event(Input *in, const struct input_event *ie)
     queue_push(in, ev);
 }
 
-static void read_device(Input *in, int fd)
+static void read_device(Input *in, int idx)
 {
     struct input_event ie;
+    int fd = in->devs[idx].fd;
     while (1) {
         ssize_t n = read(fd, &ie, sizeof(ie));
         if (n == (ssize_t)sizeof(ie)) {
             if (ie.type == EV_KEY) {
-                handle_event(in, &ie);
+                handle_event(in, idx, &ie);
+            } else if (ie.type == EV_LED && ie.code == LED_CAPSL) {
+                /* Keep UI state aligned if the keyboard driver changes the
+                   lamp itself. */
+                in->caps = ie.value != 0;
             }
             continue;
         }
@@ -370,7 +471,7 @@ int input_poll(Input *in, KeyEvent *ev, int timeout_ms)
     int nremove = 0;
     for (int i = 0; i < n; i++) {
         if (pfd[i].revents & POLLIN) {
-            read_device(in, in->devs[map[i]].fd);
+            read_device(in, map[i]);
         }
         if (pfd[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             remove[nremove++] = map[i];

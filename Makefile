@@ -1,6 +1,6 @@
 CC ?= gcc
 KVER ?= $(shell uname -r)
-VERSION ?= 1.0.0
+VERSION ?= 1.1.0
 DEV ?= 0
 BUILD_DATE ?= $(shell date +%Y-%m-%d)
 

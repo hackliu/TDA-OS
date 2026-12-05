@@ -421,6 +421,12 @@ int main(void)
             reboot(RB_AUTOBOOT);
             sleep(2);
         }
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 44) {
+            kmsg("tda-init: power-off requested");
+            sync();
+            reboot(RB_POWER_OFF);
+            sleep(2);
+        }
         kmsg("tda-init: UI exited (status 0x%x), restarting", st);
         sleep(1);
     }

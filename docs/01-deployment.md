@@ -6,8 +6,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/tda-os-1.0.0-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
-| `dist/tda-os-1.0.0-x86_64.iso.sha256` | ISO 校验值 |
+| `dist/tda-os-1.1.0-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
+| `dist/tda-os-1.1.0-x86_64.iso.sha256` | ISO 校验值 |
 | `deploy/deploy-usb.sh` | Linux 下写 U 盘并自动创建 `TDA-DATA` 持久化分区 |
 | `docs/` | 部署、管理、配置、安装、验证、安全文档 |
 
@@ -56,9 +56,9 @@ sudo deploy/deploy-usb.sh /dev/sdX
 
 ```bash
 # 1) 写入 ISO（notrunc：设备比 ISO 大时不要截断设备）
-sudo dd if=dist/tda-os-1.0.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=dist/tda-os-1.1.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 # 保存 440 字节引导代码
-dd if=dist/tda-os-1.0.0-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
+dd if=dist/tda-os-1.1.0-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
 
 # 2) 扩展 GPT 到设备末尾并新增持久化分区
 sudo sgdisk -e /dev/sdX
@@ -119,7 +119,7 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
 truncate -s 128M tda-data.img
 mkfs.vfat -F 32 -n TDA-DATA tda-data.img
 qemu-system-x86_64 -m 1024 \
-  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.0.0-x86_64.iso \
+  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.0-x86_64.iso \
   -device ide-cd,drive=cd \
   -drive if=none,id=data,format=raw,file=tda-data.img \
   -device ide-hd,drive=data

@@ -7,7 +7,7 @@ BIOS + 光盘、UEFI + 光盘、BIOS + U 盘、UEFI + U 盘。
 ## 1. 校验镜像
 
 ```bash
-sha256sum -c dist/tda-os-1.0.0-x86_64.iso.sha256
+sha256sum -c dist/tda-os-1.1.0-x86_64.iso.sha256
 ```
 
 应输出 `OK`。同时记录校验值用于交付验收。
@@ -55,7 +55,7 @@ Number  Start (sector)  End (sector)  Size       Code  Name
 
 ```bash
 qemu-system-x86_64 -m 1024 \
-  -cdrom dist/tda-os-1.0.0-x86_64.iso -boot d
+  -cdrom dist/tda-os-1.1.0-x86_64.iso -boot d
 ```
 
 U 盘模式：
@@ -88,7 +88,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd
 qemu-system-x86_64 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
-  -cdrom dist/tda-os-1.0.0-x86_64.iso -boot order=d
+  -cdrom dist/tda-os-1.1.0-x86_64.iso -boot order=d
 ```
 
 U 盘模式（GPT + ESP）：
@@ -138,6 +138,31 @@ qemu-system-x86_64 -m 1024 \
 8. UEFI 模式启动：同样进入警示页；
 9. 登录管理界面修改“部门”，保存后重启，修改仍然存在；
 10. 直接断电再上电，配置不丢失；
+
+## 5.2 快捷键、Caps Lock 与关机验证（v1.1.0）
+
+1. 警示页右下角应显示 `关机 F8 / 重启 F6` 和 `TDA-OS`，且不遮挡标题、
+   设备字段和备注；
+2. 按 `F8`：出现关机确认框，显示操作类型、30 秒倒计时、`Enter/Y` 确认与
+   `Esc/N` 取消；按 `Esc` 返回警示页，不关机；再次按 `F8` 后等待 30 秒，
+   应自动取消；
+3. 按 `F6`：出现重启确认框，按 `Enter` 后系统重启并回到警示页；
+4. 登录 → 安全设置，确认三个快捷键显示为 `F2 / F8 / F6`；修改关机快捷键
+   为 `F9`，返回警示页应立即显示 `关机 F9 / 重启 F6`；按 `R` 恢复默认；
+   重启后配置保持；
+5. 登录页打开 Caps Lock：字母输入应为大写，密码框下方显示黄色 Caps Lock
+   提示；用大写 `CESI@1234` 登录应失败，关闭 Caps Lock 后 `cesi@1234` 成功；
+6. 按 `Shift` 可在 Caps Lock 开启时输入小写、关闭时输入大写；
+7. 物理键盘 Caps Lock 指示灯应与状态同步；拔插 USB 键盘后指示灯继承当前状态；
+8. 设备信息编辑中按 `Ctrl+Space` 开启中文输入法，Caps Lock 开启时输入大写
+   字母应直接插入 ASCII，不影响小写拼音和候选词选择；
+9. 显示与LOGO 选择 `GB.png`，返回警示页：只显示 GB LOGO 和声明，右下角
+   快捷键提示与 `TDA-OS` 均隐藏；此时按 `F8` 仍能弹出关机确认框，按 `Esc`
+   取消后页面仍只显示 GB 内容；
+10. 关于 → 关机：出现二次确认；取消后不执行；确认后应先保存配置再安全关机。
+    若固件不支持 ACPI 关机，界面应提示失败原因并写入 `/tda/admin.log`。
+
+真实键盘 LED 和 USB 热插拔需要在物理机上补做，QEMU 无法呈现键盘指示灯。
 11. 在维护系统上执行 `sgdisk -p /dev/sdX`，应看到：
     - p1 `EF02 BIOS boot`
     - p2 `EF00 TDA-EFI`

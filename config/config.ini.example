@@ -31,7 +31,11 @@ serial=1
 note=1
 
 [security]
+# Admin entry, warning-page power-off and warning-page restart keys.
+# All three must be distinct F1-F12 values. Defaults: F2 / F8 / F6.
 shortcut=F2
+poweroff_shortcut=F8
+reboot_shortcut=F6
 timeout=120
 max_fails=5
 lock_seconds=60

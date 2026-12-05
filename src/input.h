@@ -47,5 +47,7 @@ void input_shutdown(Input *in);
 int input_poll(Input *in, KeyEvent *ev, int timeout_ms);
 void input_rescan(Input *in);
 int input_device_count(Input *in);
+/* Current Caps Lock state, shared by every attached keyboard. */
+int input_caps_lock(Input *in);
 
 #endif
