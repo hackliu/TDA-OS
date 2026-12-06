@@ -111,7 +111,12 @@
   - 采用临时文件、fsync、回读解码校验和原子替换；旧自定义 LOGO 备份为
     `mode-<模式>.bak`，失败时回滚；
   - 配置只保存本机 `/tda/mode-<模式>.png` 文件名，不保存 USB 路径或临时挂载点；
-  - 解码使用 stb_image 与 libpng，构建时应随发行版更新安全补丁。
+  - 解码使用 stb_image 与 libpng，构建时应随发行版更新安全补丁；
+  - 热插拔通过内核 `NETLINK_KOBJECT_UEVENT` 套接字和 sysfs 轮询实现，
+    只读接收 `add/remove` 事件，不打开网络接口、不发送报文；镜像不包含
+    udev；`config/99-tda-usb.rules` 仅供标准 Linux 主机联调；
+  - 启动和导入时记录 USB 控制器、设备、存储驱动与文件系统诊断到
+    `/data/tda/admin.log`，便于区分控制器、端口、虚拟化和文件系统问题。
 
 ## 6. 运行环境与资源
 
@@ -119,8 +124,10 @@
   会向 `ttyS0` 输出内核与界面日志，**不得用于交付**；
 - 静态链接（glibc、FreeType、libpng、zlib、brotli），不依赖外部库；
 - 只加载启动、安装枚举和 USB LOGO 导入所需的模块：
-  `usbhid hid_generic usb-storage uas vfat fat msdos exfat ntfs3 ntfs
-  nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii ahci ata_piix`、
+  `usbcore usb_common xhci_hcd xhci_pci ehci_hcd ehci_pci ohci_hcd ohci_pci
+  uhci_hcd usbhid hid hid_generic usb-storage uas scsi_mod sd_mod
+  vfat fat msdos exfat ntfs3 ntfs
+  nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii nls_base ahci ata_piix`、
   `nvme nvme-core vmd mmc_block sdhci sdhci_pci`、`virtio_blk virtio_scsi
   virtio_pci`、`vmw_pvscsi mptspi mptsas mpt3sas megaraid_sas hpsa aacraid
   sym53c8xx isci pm80xx mvsas`；

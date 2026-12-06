@@ -27,7 +27,7 @@
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.3.0"
+#define TDA_VERSION "1.3.1"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__
@@ -225,6 +225,9 @@ struct Ui {
     char usb_fs[16];
     char usb_fs_label[24];
     char usb_vol_label[64];
+    char usb_model[96];
+    char usb_speed[32];
+    uint64_t usb_bytes;
     char usb_cwd[512];
     UsbEntry usb_entries[USB_ENTRY_MAX];
     int usb_entry_count;
@@ -240,6 +243,9 @@ struct Ui {
     int usb_file_h;
     int usb_source_has_alpha;
     char usb_notice[320];
+    char usb_sig[512];
+    UsbDiag usb_diag_info;
+    char usb_diag_text[400];
 
     int input_count;
 };
@@ -2154,20 +2160,70 @@ static void list_scroll_fix(int sel, int count, int visible, int *scroll)
     }
 }
 
-static void usb_rescan(Ui *u)
+static void usb_sig_build(const UsbVolume *v, int n, char *out, size_t outn)
 {
+    size_t used = 0;
+    out[0] = '\0';
+    for (int i = 0; i < n && used + 1 < outn; i++) {
+        int w = snprintf(out + used, outn - used, "%s|%s|%llu;",
+                         v[i].dev, v[i].fs,
+                         (unsigned long long)v[i].bytes);
+        if (w < 0) {
+            break;
+        }
+        used += (size_t)w;
+    }
+}
+
+/* Rescan the USB block devices.  auto_refresh is used by the hot-plug timer:
+ * it only touches the UI when the device list actually changed and never
+ * clears a mount error shown to the administrator. */
+static void usb_rescan_mode(Ui *u, int auto_refresh)
+{
+    char prev_diag[sizeof(u->usb_diag_text)];
+    snprintf(prev_diag, sizeof(prev_diag), "%s", u->usb_diag_text);
+    UsbDiag diag;
+    usb_diag(&diag);
+    u->usb_diag_info = diag;
+    usb_diag_summary(&diag, u->usb_diag_text, sizeof(u->usb_diag_text));
+    int diag_changed = strcmp(prev_diag, u->usb_diag_text) != 0;
+
+    UsbVolume vols[USB_VOLUME_MAX];
     char err[256] = "";
-    int n = usb_scan(u->usb_vols, USB_VOLUME_MAX, u->st->device,
-                     err, sizeof(err));
-    u->usb_vol_count = n;
+    int n = usb_scan(vols, USB_VOLUME_MAX, u->st->device, err, sizeof(err));
+    char sig[512];
+    usb_sig_build(vols, n, sig, sizeof(sig));
+    int changed = strcmp(sig, u->usb_sig) != 0;
+    if (auto_refresh && !changed && !diag_changed) {
+        u->usb_next_scan = u->now_ms + 2000;
+        return;
+    }
+    char prev_dev[64] = "";
+    if (u->usb_vol_sel >= 0 && u->usb_vol_sel < u->usb_vol_count) {
+        snprintf(prev_dev, sizeof(prev_dev), "%s",
+                 u->usb_vols[u->usb_vol_sel].dev);
+    }
     if (n > 0) {
-        if (u->usb_vol_sel >= n) {
-            u->usb_vol_sel = n - 1;
+        memcpy(u->usb_vols, vols, (size_t)n * sizeof(vols[0]));
+    }
+    u->usb_vol_count = n;
+    snprintf(u->usb_sig, sizeof(u->usb_sig), "%s", sig);
+    if (n > 0) {
+        int sel = 0;
+        for (int i = 0; i < n; i++) {
+            if (prev_dev[0] && strcmp(prev_dev, u->usb_vols[i].dev) == 0) {
+                sel = i;
+                break;
+            }
         }
-        if (u->usb_vol_sel < 0) {
-            u->usb_vol_sel = 0;
+        u->usb_vol_sel = sel;
+        if (auto_refresh && changed) {
+            snprintf(u->usb_notice, sizeof(u->usb_notice),
+                     "已检测到 %d 个 USB 分区，设备列表已更新 / USB list updated",
+                     n);
+        } else {
+            u->usb_notice[0] = '\0';
         }
-        u->usb_notice[0] = '\0';
     } else {
         u->usb_vol_sel = 0;
         snprintf(u->usb_notice, sizeof(u->usb_notice), "%s",
@@ -2176,8 +2232,19 @@ static void usb_rescan(Ui *u)
     list_scroll_fix(u->usb_vol_sel, u->usb_vol_count, USB_PART_ROWS,
                     &u->usb_vol_scroll);
     u->usb_next_scan = u->now_ms + 2000;
-    u->modal_err[0] = '\0';
+    if (!auto_refresh) {
+        u->modal_err[0] = '\0';
+    }
     u->needs_render = 1;
+    if (changed) {
+        storage_log(u->cfg, "USB 扫描：%s；%s", u->usb_diag_text,
+                    n > 0 ? "找到受支持的分区" : u->usb_notice);
+    }
+}
+
+static void usb_rescan(Ui *u)
+{
+    usb_rescan_mode(u, 0);
 }
 
 static void usb_load_dir(Ui *u)
@@ -2388,6 +2455,7 @@ static void usb_begin_import(Ui *u)
     set_modal(u, MODAL_USB, title,
               "USB 仅以只读方式挂载；导入后文件复制到 TDA-DATA。");
     usb_rescan(u);
+    storage_log(u->cfg, "打开 USB 导入：%s", u->usb_diag_text);
 }
 
 static void usb_mount_selected(Ui *u)
@@ -2416,7 +2484,11 @@ static void usb_mount_selected(Ui *u)
     snprintf(u->usb_fs, sizeof(u->usb_fs), "%s", v->fs_label);
     snprintf(u->usb_fs_label, sizeof(u->usb_fs_label), "%s", v->fs_label);
     snprintf(u->usb_vol_label, sizeof(u->usb_vol_label), "%s", v->label);
+    snprintf(u->usb_model, sizeof(u->usb_model), "%s", v->model);
+    snprintf(u->usb_speed, sizeof(u->usb_speed), "%s", v->speed);
+    u->usb_bytes = v->bytes;
     u->usb_cwd[0] = '\0';
+    u->usb_notice[0] = '\0';
     u->usb_stage = USB_STAGE_BROWSE;
     u->modal_err[0] = '\0';
     usb_load_dir(u);
@@ -3411,34 +3483,48 @@ static void render_modal(Ui *u)
                 char **lines = NULL;
                 int nl = font_wrap(u->font, u->usb_notice[0] ? u->usb_notice
                                       : "请插入 U 盘 / Insert a USB drive",
-                                      Ss(u, 23), Ss(u, 1000), &lines, 4, "…");
+                                      Ss(u, 22), Ss(u, 1100), &lines, 3, "…");
                 for (int i = 0; i < nl; i++) {
-                    txt_center(u, 960, 350 + i * 42, 23, COL_AMBER, lines[i]);
+                    txt_center(u, 960, 320 + i * 38, 22, COL_AMBER, lines[i]);
                     free(lines[i]);
                 }
                 free(lines);
-                txt_center(u, 960, 570, 20, COL_WHITE_DIM,
-                           "支持 FAT12/16/32、exFAT、NTFS，可识别多分区 U 盘。");
-                txt_center(u, 960, 604, 18, COL_DIM,
-                           "支持 PNG、JPG/JPEG、ICO、BMP，单文件不超过 10 MB。");
-                txt_center(u, 960, 690, 19, COL_MUTED,
-                           "插入或拔出 U 盘后会自动重新扫描；也可以按 R 手动刷新。");
+                txt(u, 360, 470, 17, COL_MUTED, "诊断 / Diagnostics");
+                char **dl = NULL;
+                int nd = font_wrap(u->font,
+                                   u->usb_diag_text[0] ? u->usb_diag_text
+                                                       : "正在检测 USB 状态…",
+                                   Ss(u, 17), Ss(u, 1180), &dl, 3, "…");
+                for (int i = 0; i < nd; i++) {
+                    txt(u, 360, 502 + i * 26, 17, COL_WHITE_DIM, dl[i]);
+                    free(dl[i]);
+                }
+                free(dl);
+                txt_center(u, 960, 620, 18, COL_DIM,
+                           "支持 FAT12/16/32、exFAT、NTFS；PNG、JPG/JPEG、ICO、BMP，单文件不超过 10 MB。");
+                txt_center(u, 960, 658, 17, COL_MUTED,
+                           "实体机：更换 USB 2.0/3.0 端口，检查 BIOS 的 XHCI Hand-off 和供电。");
+                txt_center(u, 960, 690, 17, COL_MUTED,
+                           "VMware：启动宿主 USB 仲裁服务，并在“虚拟机 → 可移除设备”中连接 U 盘。");
+                txt_center(u, 960, 742, 17, COL_DIM,
+                           "插入或拔出后自动重新扫描；也可以按 R 手动刷新。");
             } else {
                 txt(u, 380, 248, 15, COL_DIM, "设备 / Device");
-                txt(u, 640, 248, 15, COL_DIM, "文件系统 / FS");
+                txt(u, 800, 248, 15, COL_DIM, "文件系统 / FS");
                 txt_right(u, 1120, 248, 15, COL_DIM, "容量 / Size");
-                txt(u, 1160, 248, 15, COL_DIM, "卷标 / Label");
+                txt(u, 1150, 248, 15, COL_DIM, "卷标 / Label");
+                txt(u, 1400, 248, 15, COL_DIM, "状态 / Status");
                 for (int row = 0; row < USB_PART_ROWS; row++) {
                     int idx = u->usb_vol_scroll + row;
                     if (idx >= u->usb_vol_count) {
                         break;
                     }
-                    int y = 262 + row * 62;
+                    int y = 262 + row * 74;
                     int sel = (idx == u->usb_vol_sel);
-                    gfx_fill_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 52),
+                    gfx_fill_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 66),
                                    Ss(u, 8), sel ? COL_PANEL2 : 0xFF0A111Du);
                     if (sel) {
-                        gfx_outline_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 52),
+                        gfx_outline_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 66),
                                           Ss(u, 8), Ss(u, 2), COL_BLUE);
                     }
                     UsbVolume *v = &u->usb_vols[idx];
@@ -3450,12 +3536,24 @@ static void render_modal(Ui *u)
                         snprintf(sz, sizeof(sz), "%.0f MiB",
                                  (double)v->bytes / (1024.0 * 1024.0));
                     }
-                    txt(u, 400, y + 33, 21, sel ? COL_TEXT : COL_WHITE_DIM, v->dev);
-                    txt(u, 640, y + 33, 19, sel ? COL_TEXT : COL_MUTED, v->fs_label);
-                    txt_right(u, 1120, y + 33, 18, COL_MUTED, sz);
-                    txt_clip_px(u, Sx(u, 1160), Sy(u, y + 33), Ss(u, 17), COL_DIM,
+                    txt(u, 400, y + 28, 19, sel ? COL_TEXT : COL_WHITE_DIM, v->dev);
+                    char meta[160];
+                    if (v->model[0] && v->speed[0]) {
+                        snprintf(meta, sizeof(meta), "%s · %s", v->model, v->speed);
+                    } else {
+                        snprintf(meta, sizeof(meta), "%s", v->model[0] ? v->model
+                                                                     : v->speed);
+                    }
+                    if (meta[0]) {
+                        txt_clip_px(u, Sx(u, 400), Sy(u, y + 52), Ss(u, 14), COL_DIM,
+                                    meta, Sx(u, 400), Sx(u, 785));
+                    }
+                    txt(u, 800, y + 40, 18, sel ? COL_TEXT : COL_MUTED, v->fs_label);
+                    txt_right(u, 1120, y + 40, 18, COL_MUTED, sz);
+                    txt_clip_px(u, Sx(u, 1150), Sy(u, y + 40), Ss(u, 16), COL_DIM,
                                 v->label[0] ? v->label : "—",
-                                Sx(u, 1160), Sx(u, 1530));
+                                Sx(u, 1150), Sx(u, 1380));
+                    txt(u, 1400, y + 40, 16, COL_MUTED, "未挂载");
                 }
             }
             if (u->modal_err[0]) {
@@ -3520,18 +3618,32 @@ static void render_modal(Ui *u)
             gfx_outline_round(&u->g, Sx(u, 1200), Sy(u, 230), Ss(u, 370), Ss(u, 520),
                               Ss(u, 14), Ss(u, 1), COL_BORDER);
             txt(u, 1230, 270, 20, COL_TEXT, "USB 信息 / USB");
-            txt(u, 1230, 306, 16, COL_WHITE_DIM, u->usb_dev);
-            txt(u, 1230, 334, 16, COL_MUTED, u->usb_fs);
-            txt(u, 1230, 362, 16, COL_MUTED, "只读挂载 / Read-only");
-            txt(u, 1230, 414, 18, COL_TEXT, "允许格式 / Formats");
-            txt(u, 1230, 444, 16, COL_WHITE_DIM, "PNG（保留透明）");
-            txt(u, 1230, 470, 16, COL_WHITE_DIM, "JPG/JPEG（不透明）");
-            txt(u, 1230, 496, 16, COL_WHITE_DIM, "ICO（自动选尺寸）");
-            txt(u, 1230, 522, 16, COL_WHITE_DIM, "BMP");
-            txt(u, 1230, 566, 16, COL_AMBER, "单文件 ≤ 10 MB");
-            txt(u, 1230, 592, 16, COL_AMBER, "最大 4096×4096");
-            txt(u, 1230, 636, 15, COL_DIM, "仅显示支持的图像文件；");
-            txt(u, 1230, 658, 15, COL_DIM, "符号链接和特殊文件被忽略。");
+            txt(u, 1230, 300, 16, COL_WHITE_DIM, u->usb_dev);
+            txt_clip_px(u, Sx(u, 1230), Sy(u, 324), Ss(u, 15), COL_MUTED,
+                        u->usb_model[0] ? u->usb_model : "—",
+                        Sx(u, 1230), Sx(u, 1560));
+            txt(u, 1230, 348, 15, COL_MUTED,
+                u->usb_speed[0] ? u->usb_speed : "USB 速度未知");
+            txt(u, 1230, 372, 15, COL_MUTED, u->usb_fs);
+            char sz[32];
+            if (u->usb_bytes >= (uint64_t)1024 * 1024 * 1024) {
+                snprintf(sz, sizeof(sz), "%.1f GiB",
+                         (double)u->usb_bytes / (1024.0 * 1024.0 * 1024.0));
+            } else {
+                snprintf(sz, sizeof(sz), "%.0f MiB",
+                         (double)u->usb_bytes / (1024.0 * 1024.0));
+            }
+            txt(u, 1230, 396, 15, COL_MUTED, sz);
+            txt(u, 1230, 424, 15, COL_GREEN, "只读挂载 / Read-only");
+            txt(u, 1230, 466, 18, COL_TEXT, "允许格式 / Formats");
+            txt(u, 1230, 496, 16, COL_WHITE_DIM, "PNG（保留透明）");
+            txt(u, 1230, 522, 16, COL_WHITE_DIM, "JPG/JPEG（不透明）");
+            txt(u, 1230, 548, 16, COL_WHITE_DIM, "ICO（自动选尺寸）");
+            txt(u, 1230, 574, 16, COL_WHITE_DIM, "BMP");
+            txt(u, 1230, 612, 16, COL_AMBER, "单文件 ≤ 10 MB");
+            txt(u, 1230, 638, 16, COL_AMBER, "最大 4096×4096");
+            txt(u, 1230, 676, 15, COL_DIM, "仅显示支持的图像文件；");
+            txt(u, 1230, 698, 15, COL_DIM, "符号链接和特殊文件被忽略。");
             if (u->modal_err[0]) {
                 txt_center(u, 960, 910, 19, COL_ACCENT, u->modal_err);
             }
@@ -5245,10 +5357,11 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
             storage_log(cfg, "管理员关机确认超时，操作自动取消");
             toast(u, COL_AMBER, "关机确认超时，已取消 / Power-off timed out");
         }
+        int usb_event = usb_hotplug_pending();
         if (u->screen == SCR_ADMIN && u->modal == MODAL_USB &&
-            u->usb_stage == USB_STAGE_PARTITION && u->usb_vol_count == 0 &&
-            u->now_ms >= u->usb_next_scan) {
-            usb_rescan(u);
+            u->usb_stage == USB_STAGE_PARTITION &&
+            (usb_event || u->now_ms >= u->usb_next_scan)) {
+            usb_rescan_mode(u, 1);
         }
         if ((int)(u->now_ms / 250) != (int)(u->start_ms / 250)) {
             /* ensure clock/cursor refresh */

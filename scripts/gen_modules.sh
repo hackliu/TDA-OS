@@ -8,8 +8,16 @@ KVER="${1:?kernel version required}"
 OUTDIR="${2:?output module dir required}"
 HEADER="${3:?modules.h path required}"
 
-MODS=(usbhid hid_generic usb-storage uas
-      vfat fat msdos exfat ntfs3 ntfs nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii
+# USB host controllers (xHCI for USB 3.x, EHCI/OHCI/UHCI for USB 2.0/1.1),
+# the USB core, mass-storage class drivers, and the SCSI disk layer used by
+# usb-storage.  Without these the guest cannot enumerate any USB device even
+# when usb-storage itself is present.  modprobe --show-depends expands the
+# remaining dependencies in load order.
+MODS=(usbcore usb_common xhci_hcd xhci_pci ehci_hcd ehci_pci
+      ohci_hcd ohci_pci uhci_hcd
+      usb-storage uas usbhid hid hid_generic
+      scsi_mod sd_mod
+      vfat fat msdos exfat ntfs3 ntfs nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii nls_base
       ahci
       ata_piix nvme vmd mmc_block sdhci sdhci_pci
       virtio_blk virtio_scsi virtio_pci
@@ -31,12 +39,12 @@ done | awk '$1 == "insmod" { print $2 }' | awk '!seen[$0]++' > "$TMP"
     while IFS= read -r path; do
         [ -z "$path" ] && continue
         base="$(basename "$path")"
-        base="${base%.zst}"
-        if [[ "$path" == *.zst ]]; then
-            zstd -q -d -c "$path" > "$OUTDIR/$base"
-        else
-            cp -f "$path" "$OUTDIR/$base"
-        fi
+        case "$path" in
+            *.zst) base="${base%.zst}"; zstd -q -d -c "$path" > "$OUTDIR/$base" ;;
+            *.xz)  base="${base%.xz}";  xz -dc "$path" > "$OUTDIR/$base" ;;
+            *.gz)  base="${base%.gz}";  gzip -dc "$path" > "$OUTDIR/$base" ;;
+            *)     cp -f "$path" "$OUTDIR/$base" ;;
+        esac
         printf '    "%s",\n' "$base"
     done < "$TMP"
     echo '    NULL'

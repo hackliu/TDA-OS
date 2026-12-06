@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/kd.h>
 #include <linux/fb.h>
 #include <linux/vt.h>
@@ -91,6 +93,145 @@ static void load_modules(void)
         } else {
             kmsg("tda-init: loaded %s", TDA_MODULES[i]);
         }
+    }
+}
+
+static int all_digits(const char *s)
+{
+    if (!*s) {
+        return 0;
+    }
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int usb_disk_count(void)
+{
+    DIR *d = opendir("/sys/class/block");
+    if (!d) {
+        return 0;
+    }
+    int n = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') {
+            continue;
+        }
+        char link[PATH_MAX], real[PATH_MAX];
+        snprintf(link, sizeof(link), "/sys/class/block/%s", de->d_name);
+        if (!realpath(link, real) || !strstr(real, "/usb")) {
+            continue;
+        }
+        char part[PATH_MAX];
+        snprintf(part, sizeof(part), "/sys/class/block/%s/partition", de->d_name);
+        if (access(part, F_OK) == 0) {
+            continue;
+        }
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+static int usb_mass_storage_interface(void)
+{
+    DIR *d = opendir("/sys/bus/usb/devices");
+    if (!d) {
+        return 0;
+    }
+    int found = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strchr(de->d_name, ':')) {
+            continue;
+        }
+        char path[PATH_MAX], cls[8];
+        snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/bInterfaceClass",
+                 de->d_name);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            continue;
+        }
+        ssize_t r = read(fd, cls, sizeof(cls) - 1);
+        close(fd);
+        if (r > 0) {
+            cls[r] = '\0';
+            if (strncmp(cls, "08", 2) == 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+/* Record the USB inventory in the kernel log so a failed enumeration can be
+ * told apart from a missing controller or storage driver. */
+static void log_usb_state(void)
+{
+    int roots = 0, devices = 0;
+    int xhci = 0, ehci = 0, ohci = 0, uhci = 0, other = 0;
+    DIR *d = opendir("/sys/bus/usb/devices");
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            const char *name = de->d_name;
+            if (strncmp(name, "usb", 3) == 0 && all_digits(name + 3)) {
+                roots++;
+                char path[PATH_MAX], target[PATH_MAX];
+                snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/../driver", name);
+                ssize_t r = readlink(path, target, sizeof(target) - 1);
+                if (r > 0) {
+                    target[r] = '\0';
+                    const char *base = strrchr(target, '/');
+                    base = base ? base + 1 : target;
+                    if (strcmp(base, "xhci_hcd") == 0 ||
+                        strcmp(base, "xhci-hcd") == 0) {
+                        xhci++;
+                    } else if (strcmp(base, "ehci_hcd") == 0 ||
+                               strcmp(base, "ehci-pci") == 0) {
+                        ehci++;
+                    } else if (strcmp(base, "ohci_hcd") == 0 ||
+                               strcmp(base, "ohci-pci") == 0) {
+                        ohci++;
+                    } else if (strcmp(base, "uhci_hcd") == 0 ||
+                               strcmp(base, "uhci-pci") == 0) {
+                        uhci++;
+                    } else {
+                        other++;
+                    }
+                } else {
+                    other++;
+                }
+            } else if (strchr(name, '-') && !strchr(name, ':')) {
+                devices++;
+            }
+        }
+        closedir(d);
+    }
+    int disks = usb_disk_count();
+    int has_msd = usb_mass_storage_interface();
+    /* usb-storage probes asynchronously; give a mass-storage device up to two
+       seconds to appear before logging the inventory. */
+    if (devices > 0 && disks == 0 && has_msd) {
+        for (int i = 0; i < 20 && disks == 0; i++) {
+            usleep(100 * 1000);
+            disks = usb_disk_count();
+        }
+    }
+    kmsg("tda-init: USB controllers=%d (xhci=%d ehci=%d ohci=%d uhci=%d other=%d) devices=%d storage=%d",
+         roots, xhci, ehci, ohci, uhci, other, devices, disks);
+    if (roots == 0) {
+        kmsg("tda-init: no USB host controller found; check BIOS XHCI/USB settings or the VM USB controller");
+    } else if (devices == 0) {
+        kmsg("tda-init: USB controller present but no USB device enumerated; check port/power or connect the device to the VM");
+    } else if (disks == 0 && has_msd) {
+        kmsg("tda-init: USB mass-storage interface present but no block disk after 2s; check usb-storage/usb_storage");
     }
 }
 
@@ -362,6 +503,7 @@ int main(void)
 
     kmsg("tda-init: starting");
     load_modules();
+    log_usb_state();
 #if TDA_DEV
     debug_probe();
 #endif

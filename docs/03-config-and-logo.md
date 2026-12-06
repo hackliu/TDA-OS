@@ -253,7 +253,9 @@ elem.0.en=
 
 三种显示模式的 LOGO 选择器均可按 `U` 进入 USB 导入：
 
-1. 选择 USB 分区；支持 FAT12/16/32、exFAT、NTFS 和多分区 U 盘；
+1. 选择 USB 分区；支持 USB 2.0（EHCI/OHCI/UHCI）和 USB 3.0/3.1/3.2
+   （xHCI）设备、FAT12/16/32、exFAT、NTFS 和多分区 U 盘；列表显示设备
+   节点、型号、链路速度、容量、卷标和挂载状态；
 2. `Enter` 以只读方式挂载（`MS_RDONLY,nosuid,nodev,noexec`），不会写入 U 盘；
 3. 浏览目录，选择 PNG/JPG/JPEG/ICO/BMP 文件；仅显示支持的图像，支持中英文
    文件名；符号链接和特殊文件会被忽略；
@@ -268,6 +270,11 @@ elem.0.en=
 恢复旧 LOGO；存储空间不足、文件损坏、扩展名与内容不一致、USB 拔出等情况均
 保留原 LOGO，并在界面和 `admin.log` 中记录原因。配置不保存 USB 路径、外链或
 临时挂载路径，只保存本机 `/tda/mode-<模式>.png` 文件名。
+
+未识别到设备时，向导会显示主机控制器、USB 设备、USB 存储和 usb-storage
+绑定状态；设备存在但文件系统为 ext4/BitLocker/LUKS/XFS/APFS 时，会明确
+提示“文件系统不受支持”并列出识别到的类型。实体机与 VMware 的检查步骤见
+[08-usb-troubleshooting.md](08-usb-troubleshooting.md)。
 
 ### 3.4 自定义 LOGO 格式与尺寸
 

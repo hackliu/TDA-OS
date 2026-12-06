@@ -1,0 +1,22 @@
+# Optional udev rules for USB mass-storage devices.
+#
+# TDA-OS itself is a static-init appliance: it does not ship udev.  The kernel
+# devtmpfs mount creates /dev/sdX automatically and the management UI consumes
+# kernel uevents directly (NETLINK_KOBJECT_UEVENT) to refresh its USB list.
+# These rules are provided for standard Linux hosts that run udev, e.g. while
+# integrating or testing the same USB import flow on a full distribution.
+#
+# Install with:
+#   sudo install -m 0644 config/99-tda-usb.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#   sudo systemctl restart systemd-udevd
+
+# USB storage block devices: stable root access for the administrator tools.
+ACTION=="add", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_BUS}=="usb", MODE="0660", GROUP="root", TAG+="tda-usb"
+
+# USB mass-storage and UAS host interfaces.
+ACTION=="add", SUBSYSTEM=="usb", DRIVER=="usb-storage", MODE="0660", GROUP="root", TAG+="tda-usb"
+ACTION=="add", SUBSYSTEM=="usb", DRIVER=="uas", MODE="0660", GROUP="root", TAG+="tda-usb"
+
+# Removal: keep the tag available to listeners; no destructive action.
+ACTION=="remove", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_BUS}=="usb", TAG+="tda-usb"

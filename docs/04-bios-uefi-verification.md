@@ -7,7 +7,7 @@ BIOS + 光盘、UEFI + 光盘、BIOS + U 盘、UEFI + U 盘。
 ## 1. 校验镜像
 
 ```bash
-sha256sum -c dist/tda-os-1.3.0-x86_64.iso.sha256
+sha256sum -c dist/tda-os-1.3.1-x86_64.iso.sha256
 ```
 
 应输出 `OK`。同时记录校验值用于交付验收。
@@ -55,7 +55,7 @@ Number  Start (sector)  End (sector)  Size       Code  Name
 
 ```bash
 qemu-system-x86_64 -m 1024 \
-  -cdrom dist/tda-os-1.3.0-x86_64.iso -boot d
+  -cdrom dist/tda-os-1.3.1-x86_64.iso -boot d
 ```
 
 U 盘模式：
@@ -88,7 +88,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd
 qemu-system-x86_64 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
-  -cdrom dist/tda-os-1.3.0-x86_64.iso -boot order=d
+  -cdrom dist/tda-os-1.3.1-x86_64.iso -boot order=d
 ```
 
 U 盘模式（GPT + ESP）：
@@ -246,6 +246,26 @@ qemu-system-x86_64 -m 1024 \
 11. 在每种模式按 `D` 恢复默认 LOGO，确认恢复为对应内置 LOGO；
 12. 查看“操作日志”，确认记录时间、模式、分区、文件名、类型、尺寸和结果。
 
+## 5.6 USB 协议与诊断验证（v1.3.1）
+
+1. 构建日志中确认 `scripts/check_usb_support.sh` 对 `CONFIG_USB`、
+   `CONFIG_USB_XHCI_HCD`、`CONFIG_USB_STORAGE`、`CONFIG_SCSI`、
+   `CONFIG_BLK_DEV_SD`、`CONFIG_VFAT_FS` 等输出 `ok`；模块型选项显示
+   `module ... collected`；
+2. QEMU 使用 `-device qemu-xhci` 加 `usb-storage` 挂载 FAT32 U 盘镜像，
+   确认导入向导显示 `USB 3.0 5Gbps`、设备型号、容量、卷标和“未挂载”；
+3. 改用 EHCI/UHCI（`-device ich9-usb-ehci1`/`uhci`）挂载同一镜像，确认显示
+   `USB 2.0 高速` 并可完成导入；
+4. 分别使用 exFAT、NTFS 镜像，确认文件系统类型、只读挂载和浏览正常；
+5. 打开导入向导后通过 QEMU monitor 热插入 U 盘，确认 2 秒内自动出现；
+6. 使用 ext4/BitLocker/LUKS 镜像，确认提示“文件系统不受支持：ext4/…”且
+   不破坏现有 LOGO；
+7. 启动日志（`DEV=1` 串口或 `admin.log`）包含
+   `USB controllers=... devices=... storage=...` 及扫描诊断；
+8. VMware 环境按 [docs/08-usb-troubleshooting.md](08-usb-troubleshooting.md)
+   检查宿主机仲裁服务、USB 3.1 控制器和“连接设备”，确认客户机诊断行由
+   `USB 设备 0` 变为 `USB 设备 1；USB 存储 1；usb-storage 已绑定`。
+
 ## 6. 验收记录表
 
 | 编号 | 测试项 | 预期 | 结果 |
@@ -306,6 +326,14 @@ qemu-system-x86_64 -m 1024 \
 | 54 | 移除 USB 后重启/断电 | LOGO 仍正常显示 | ☐ |
 | 55 | 恢复默认 LOGO | 对应模式恢复内置 LOGO | ☐ |
 | 56 | USB 导入操作日志 | 记录时间、模式、文件、类型、尺寸、结果 | ☐ |
+| 57 | USB 3.0 xHCI 枚举 | 分区列表显示 USB 3.0 链路速度和设备型号 | ☐ |
+| 58 | USB 2.0 EHCI/UHCI 枚举 | 设备以 USB 2.0 模式识别并可导入 | ☐ |
+| 59 | 不支持文件系统 | ext4/BitLocker/LUKS 提示具体类型，不写入、不破坏配置 | ☐ |
+| 60 | 运行中热插入 | 向导打开时 2 秒内自动出现，无需重开 | ☐ |
+| 61 | 设备信息展示 | 显示设备节点、型号、链路速度、容量、文件系统、卷标、挂载状态 | ☐ |
+| 62 | 挂载失败原因 | 只读、设备移除、文件系统不支持等有可操作提示 | ☐ |
+| 63 | VMware 宿主机仲裁服务 | 服务停止时提示；启动并连接后客户机可识别 | ☐ |
+| 64 | VMware USB 3.1/2.0 控制器 | 两种控制器下均可识别已连接 U 盘 | ☐ |
 
 ## 7. 本次构建验证记录
 
@@ -356,6 +384,11 @@ qemu-system-x86_64 -m 1024 \
   磁盘信息、五个步骤和完成状态；
 - 最终交付版以 `DEV=0` 构建（无串口调试输出/探测代码），BIOS 光盘启动、
   安装程序入口与取消返回均正常；交付 ISO 校验以 `dist/*.iso.sha256` 为准。
+- v1.3.1 复验：构建期 USB 能力检查全部 `ok`；QEMU `qemu-xhci` 与
+  EHCI/UHCI 控制器均能枚举 FAT32 U 盘，分区列表显示型号与 USB 2.0/3.0
+  链路速度；exFAT、NTFS 分区只读挂载正常；导入向导打开后热插入 U 盘
+  2 秒内自动出现；ext4/BitLocker/LUKS 镜像提示不支持的文件系统类型，
+  原 LOGO 不变；启动日志与 `admin.log` 记录 USB 控制器/设备/存储清单；
 - v1.3.0 复验：USB LOGO 导入在 FAT32、exFAT、NTFS 和双分区 U 盘镜像下
   完成只读挂载、分区选择、中英文文件名、PNG/JPG/ICO 预览与导入；损坏和
   超过 10 MB 文件被拒绝；三种模式分别导入互不影响；旧 LOGO 生成

@@ -106,10 +106,13 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 | 用户自定义模式 | 10 个内置示例布局元素 | 增删元素、显示/隐藏、位置、尺寸、字号、对齐、颜色、行距、换行、中英文文本、预览、导入/导出 |
 
 - 三种模式分别保存自己的 LOGO、文字、字段标签和布局；切换立即刷新，重启后保持；
-- 三种模式的 LOGO 均可从 USB 存储设备导入：支持 FAT12/16/32、exFAT、NTFS、
-  多分区 U 盘；USB 以只读方式挂载，支持 PNG/JPG/JPEG/ICO/BMP，导入前校验
-  扩展名与内容、文件大小、像素尺寸并显示预览；导入文件转换为标准 PNG 后写入
-  `TDA-DATA`，采用临时文件、回读校验、原子替换并备份旧 LOGO；
+- 三种模式的 LOGO 均可从 USB 存储设备导入：支持 USB 2.0/3.0/3.1/3.2
+  主机控制器和 FAT12/16/32、exFAT、NTFS、多分区 U 盘；USB 以只读方式挂载，
+  支持 PNG/JPG/JPEG/ICO/BMP，导入前校验扩展名与内容、文件大小、像素尺寸并
+  显示预览；导入文件转换为标准 PNG 后写入 `TDA-DATA`，采用临时文件、回读
+  校验、原子替换并备份旧 LOGO；未识别到设备时显示主机控制器、USB 设备、
+  存储驱动和文件系统诊断，并区分实体机与 VMware 排查提示；
+  详见 [docs/08-usb-troubleshooting.md](docs/08-usb-troubleshooting.md)；
 - 模式切换需要二次确认并显示影响说明；
 - 合规声明模式默认仅显示：
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
@@ -243,6 +246,7 @@ Linux 内核（vmlinuz，initramfs）
 ├── SECURITY.md
 ├── config/
 │   ├── config.ini.example      # 配置模板（不含 pw_*）
+│   ├── 99-tda-usb.rules        # 可选 udev 规则（标准 Linux 主机联调）
 │   └── README.md
 ├── src/
 │   ├── init.c                  # PID 1：挂载、模块、UI/安装器生命周期
@@ -271,6 +275,7 @@ Linux 内核（vmlinuz，initramfs）
 │   ├── gen_defaults.py         # 构建时生成默认密码哈希
 │   ├── gen_assets.py           # 字体子集/拼音/旧版资源
 │   ├── gen_logo_assets.py      # LOGO 矢量源 → PNG 导出
+│   ├── check_usb_support.sh    # 构建期 USB 驱动能力检查
 │   └── check_build_deps.sh
 ├── deploy/
 │   └── deploy-usb.sh           # 写 U 盘 + 创建 TDA-DATA 分区
@@ -282,6 +287,7 @@ Linux 内核（vmlinuz，initramfs）
 │   ├── 05-security-and-design.md
 │   ├── 06-install-to-disk.md
 │   ├── 07-display-modes.md
+│   ├── 08-usb-troubleshooting.md # USB 识别与 VMware/实体机排查
 │   └── images/                 # README 截图
 └── third_party/                # stb_image、拼音数据、字体许可证
 ```
@@ -357,8 +363,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.3.0-x86_64.iso
-sha256sum -c dist/tda-os-1.3.0-x86_64.iso.sha256
+ls -lh dist/tda-os-1.3.1-x86_64.iso
+sha256sum -c dist/tda-os-1.3.1-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -424,7 +430,7 @@ Rufus 写入本镜像时会使用 **DD 映像模式（DD Image mode）**，逐�
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘；
 2. `设备 / Device` 选择目标 U 盘（**整盘数据会被清除**）；
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.3.0-x86_64.iso`；
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.3.1-x86_64.iso`；
 4. Rufus 识别为 ISOHybrid 后会自动使用 **DD 映像模式**。若界面仍显示
    `ISO 映像模式 / ISO Image mode`，请手动改为 **DD 映像模式**；
 5. `分区类型 / Partition scheme` 与 `目标系统 / Target system` 在 DD 模式下
@@ -688,19 +694,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.3.0-x86_64.iso`
-  - `tda-os-1.3.0-x86_64.iso.sha256`
+  - `tda-os-1.3.1-x86_64.iso`
+  - `tda-os-1.3.1-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.3.0-x86_64.iso.sha256
+sha256sum -c tda-os-1.3.1-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.3.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.3.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -808,11 +814,36 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 请手动切换。DD 写入后 Windows 可能提示格式化 U 盘，**不要格式化**。另外请
 在固件中关闭 Secure Boot，BIOS 模式还需启用 CSM/Legacy。
 
+### Q14：管理界面“从 USB 导入 LOGO”提示未检测到 USB 设备？
+
+先看导入向导里的“诊断”行：
+
+- `主机控制器：未检测到`：BIOS 中启用 `XHCI Hand-off`/`Legacy USB Support`，
+  或为虚拟机添加 USB 控制器；
+- 控制器存在但 `USB 设备 0`：换端口/线缆，避开 Hub 和扩展坞；VMware 需启动
+  宿主机 USB 仲裁服务，并在“虚拟机 → 可移除设备”中把 U 盘连接到客户机；
+- `USB 存储 0`：确认设备是 U 盘/移动硬盘，而不是键盘或加密狗；
+- `文件系统不受支持：ext4/BitLocker/LUKS`：备份后格式化为 FAT32、exFAT 或
+  NTFS（系统不写入 U 盘）。
+
+完整检查清单（实体机、BIOS、VMware、文件系统、日志字段）见
+[docs/08-usb-troubleshooting.md](docs/08-usb-troubleshooting.md)。
+
+### Q15：VMware 里 U 盘一直是灰色/连接不上？
+
+先确认宿主机服务：Linux 执行 `systemctl start vmware-usbarbitrator` 并
+`systemctl enable vmware-usbarbitrator`；Windows 在 `services.msc` 中启动
+`VMware USB Arbitration Service`（`VMUSBArbService`）。然后关闭占用设备的
+宿主机程序，在 `虚拟机 → 可移除设备` 中选择“连接（断开与主机连接）”。
+虚拟机 USB 控制器优先选 USB 3.1；老设备可切到 USB 2.0 排查；硬件版本过低
+可能只提供 USB 1.1，建议升级虚拟硬件兼容性。详见
+[docs/08-usb-troubleshooting.md](docs/08-usb-troubleshooting.md)。
+
 ---
 
 ## 16. 验收测试清单
 
-当前 v1.3.0 已完成（QEMU）：
+当前 v1.3.1 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
@@ -852,13 +883,21 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 - [x] 安装器枚举 NVMe/SATA/PVSCSI/LSI/USB/virtio；
 - [x] 安装到 PVSCSI/SATA，移除 ISO 后 BIOS/UEFI 从硬盘启动；
 - [x] 安装日志写入 `TDA-DATA:/tda/install.log`；
-- [x] 1920×1080 与 1280×1023 界面完整。
+- [x] 1920×1080 与 1280×1023 界面完整；
+- [x] USB 2.0（EHCI/UHCI）与 USB 3.0（xHCI）控制器下均能枚举 FAT32 U 盘；
+- [x] exFAT、NTFS 分区识别与只读挂载；
+- [x] 打开导入向导后热插入 U 盘，2 秒内自动出现；
+- [x] ext4/BitLocker/LUKS 等不支持文件系统给出明确原因；
+- [x] 导入向导显示设备型号、USB 链路速度、文件系统、容量、卷标和状态；
+- [x] 启动日志记录 USB 控制器/设备/存储清单。
 
 待现场验收：
 
 - [ ] 真实键盘 Caps Lock 指示灯状态（QEMU 不呈现键盘 LED）；
 - [ ] USB 键盘热插拔后 Caps Lock 指示灯继承；
 - [ ] 真实 VMware Workstation/ESXi（SATA/NVMe/LSI/PVSCSI）；
+- [ ] VMware USB 3.1/2.0 控制器与宿主机 USB 仲裁服务实测；
+- [ ] 物理机 USB 2.0/3.0 端口与 BIOS `XHCI Hand-off` 实测；
 - [ ] 物理机 BIOS/UEFI、USB/CD 刻录；
 - [ ] Secure Boot 关闭流程或自定义签名；
 - [ ] 目标单位实际磁盘控制器/RAID 卡；
@@ -872,6 +911,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.3.1 | 2026-12-06 | 修复实体机/VMware 无法识别 USB：显式收集 xHCI/EHCI/OHCI/UHCI、usbcore、sd_mod 和 usb-storage 依赖并在构建期校验；启动日志与导入向导新增 USB 诊断；uevent 热插拔自动刷新；识别 ext4/BitLocker/LUKS 等不支持文件系统并给出原因；分区列表显示型号、链路速度、容量、卷标和挂载状态；新增 USB 排查文档、可选 udev 规则 |
 | v1.3.0 | 2026-12-06 | 三种显示模式的 LOGO 支持从 USB 导入：FAT12/16/32、exFAT、NTFS、多分区、只读挂载、热插拔刷新；PNG/JPG/ICO/BMP 校验与预览、中文文件名、EXIF 方向、ICO 多尺寸；临时文件+回读校验+原子替换、旧 LOGO 备份、失败回滚、恢复默认和操作日志 |
 | v1.2.0 | 2026-12-06 | 新增三种显示模式（本机禁用/合规声明/用户自定义）；按模式配置 LOGO、文字、字段标签和显示开关；自定义可视化布局编辑器、实时预览、导入导出、恢复默认；合规风险提示和一键恢复声明 |
 | v1.1.2 | 2026-12-06 | GB 声明模式明确只显示 GB LOGO、声明和右下角快捷键提示；隐藏系统名称、设备信息和其他文字；快捷键仍全局生效 |

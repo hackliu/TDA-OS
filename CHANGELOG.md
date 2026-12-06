@@ -1,5 +1,54 @@
 # Changelog
 
+## v1.3.1 — 2026-12-06
+
+### 修复
+
+- 修复实体机和 VMware 虚拟机无法识别 USB 设备的问题：
+  - `scripts/gen_modules.sh` 显式收集 xHCI（USB 3.0/3.1/3.2）、EHCI/OHCI/UHCI
+    （USB 2.0/1.1）主机控制器、`usbcore`/`usb_common`、`scsi_mod`/`sd_mod`
+    及 `usb-storage` 的完整依赖链；此前只收集 `usb-storage`，在控制器或
+    SCSI 磁盘驱动为模块的内核上，启动后完全没有 USB 总线或块设备；
+  - 新增 `scripts/check_usb_support.sh`，构建时逐项验证 `CONFIG_USB`、
+    `CONFIG_USB_XHCI_HCD`、`CONFIG_USB_STORAGE`、`CONFIG_SCSI`、
+    `CONFIG_BLK_DEV_SD`、`CONFIG_VFAT_FS` 等能力，模块型选项必须已收集
+    `.ko`，缺失时构建失败而不是静默产出无 USB 镜像；
+  - 支持 `.ko.xz`/`.ko.gz` 压缩模块，便于非 Ubuntu 构建机。
+- 启动日志新增 USB 清单（控制器数量及类型、USB 设备、USB 存储），
+  无法枚举时记录明确原因；
+- 导入向导新增“诊断”行，显示主机控制器、USB 设备、USB 存储和
+  usb-storage 绑定状态；未识别设备时分别提示控制器缺失、设备未连接、
+  非存储设备、初始化中或文件系统不支持，并给出实体机/VMware 操作提示；
+- 分区列表新增设备型号、USB 链路速度（USB 2.0 高速、USB 3.0 5Gbps 等）、
+  容量、卷标、文件系统与挂载状态；浏览页显示型号、速度、容量和只读状态；
+- 热插拔改为监听内核 uevent（`NETLINK_KOBJECT_UEVENT`）并保留 sysfs 轮询：
+  打开向导后插入/拔出设备会自动刷新，不再只在“无分区”时重扫；
+- 文件系统识别新增 ext2/3/4、XFS、APFS、LUKS、BitLocker、ISO9660 和
+  未格式化布局，提示具体类型而不是笼统失败；挂载失败区分权限、设备移除、
+  文件系统不支持、I/O 错误等原因；
+- 新增可选 udev 规则 `config/99-tda-usb.rules`（仅标准 Linux 主机联调；
+  TDA-OS 自身使用 devtmpfs + uevent + sysfs，不运行 udev）。
+
+### 文档
+
+- 新增 [docs/08-usb-troubleshooting.md](docs/08-usb-troubleshooting.md)：
+  内核配置记录、构建检查、界面诊断解读、实体机端口/BIOS/供电清单、
+  VMware USB 仲裁服务（Linux/Windows）、USB 3.1/2.0 控制器、虚拟硬件
+  版本、“可移除设备”连接、灰色设备处理和验收矩阵；
+- 更新 README、部署/管理/显示模式/安全文档和验收记录表（新增 USB 2.0/
+  3.0、不支持文件系统、热插拔、VMware 场景）。
+
+### 验证
+
+- 构建检查：全部必需项 `ok`，模块型选项显示已收集；
+- QEMU `qemu-xhci` + `usb-storage`：FAT32 U 盘识别为 USB 3.0，显示型号
+  与链路速度，完成只读挂载和导入；
+- QEMU EHCI/UHCI：同一 U 盘以 USB 2.0 枚举并可导入；
+- exFAT、NTFS 分区识别与只读挂载正常；
+- 打开向导后热插入 U 盘，2 秒内自动出现；
+- ext4/BitLocker/LUKS 镜像提示具体不支持的文件系统，原 LOGO 不变；
+- 导入后拔出 U 盘并重启，LOGO 保持。
+
 ## v1.3.0 — 2026-12-06
 
 ### 新增

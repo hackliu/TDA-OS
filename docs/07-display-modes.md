@@ -195,7 +195,9 @@ TDA-DATA:/tda/custom-layout.ini
 三种模式的 LOGO 都可从 USB 存储设备导入，结果只写入当前模式：
 
 1. 在 LOGO 选择器中按 `U`；
-2. 选择 USB 分区（支持 FAT12/16/32、exFAT、NTFS 和多分区），`Enter` 只读挂载；
+2. 选择 USB 分区（支持 USB 2.0/3.x、FAT12/16/32、exFAT、NTFS 和多分区），
+   列表显示型号、链路速度、容量、卷标和挂载状态，`Enter` 只读挂载；未识别
+   设备时查看“诊断”行，排查见 [08-usb-troubleshooting.md](08-usb-troubleshooting.md)；
 3. 浏览目录并选择 PNG/JPG/JPEG/ICO/BMP 文件；支持中英文文件名；
 4. 确认页预览并显示格式、尺寸、大小和透明通道；
 5. `Enter`/`Y` 导入，`Esc`/`N` 返回，`U` 安全弹出；

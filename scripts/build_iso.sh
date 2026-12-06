@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 KVER="${KVER:-$(uname -r)}"
-VERSION="${VERSION:-1.3.0}"
+VERSION="${VERSION:-1.3.1}"
 DEV="${DEV:-0}"
 
 KERNEL=""
@@ -43,6 +43,7 @@ FONT="/usr/share/grub/unicode.pf2"
 # build cannot leak debug code into a release image.
 make -s clean
 make -s app install init modules DEV="$DEV"
+KVER="$KVER" scripts/check_usb_support.sh "$ROOT/build/modules"
 
 rm -rf build/initramfs build/iso build/grub build/install
 mkdir -p build/initramfs/{app,install,modules,proc,sys,dev,tmp,run,data}
