@@ -7,7 +7,7 @@ BIOS + 光盘、UEFI + 光盘、BIOS + U 盘、UEFI + U 盘。
 ## 1. 校验镜像
 
 ```bash
-sha256sum -c dist/tda-os-1.2.0-x86_64.iso.sha256
+sha256sum -c dist/tda-os-1.3.0-x86_64.iso.sha256
 ```
 
 应输出 `OK`。同时记录校验值用于交付验收。
@@ -55,7 +55,7 @@ Number  Start (sector)  End (sector)  Size       Code  Name
 
 ```bash
 qemu-system-x86_64 -m 1024 \
-  -cdrom dist/tda-os-1.2.0-x86_64.iso -boot d
+  -cdrom dist/tda-os-1.3.0-x86_64.iso -boot d
 ```
 
 U 盘模式：
@@ -88,7 +88,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd
 qemu-system-x86_64 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=/tmp/vars.fd \
-  -cdrom dist/tda-os-1.2.0-x86_64.iso -boot order=d
+  -cdrom dist/tda-os-1.3.0-x86_64.iso -boot order=d
 ```
 
 U 盘模式（GPT + ESP）：
@@ -226,6 +226,26 @@ qemu-system-x86_64 -m 1024 \
 12. 在自定义模式删除全部元素后，按 `F2` 仍可登录，按 `F8`/`F6` 仍可确认，
     确认安全底线不受布局影响。
 
+## 5.5 USB LOGO 导入验证（v1.3.0）
+
+1. 准备 FAT32、exFAT、NTFS 三种 U 盘（可含多个分区），分别放入 PNG、JPG、
+   ICO 及中文/英文文件名；
+2. 登录 → 显示模式 → 本模式 LOGO → `U`；
+3. 确认分区列表显示设备、文件系统、容量；多分区 U 盘列出全部分区；
+   `R` 刷新有效，插入/拔出后列表自动更新；
+4. 选择每个分区，确认以只读方式挂载，界面显示“只读 / read-only”；
+5. 选择 PNG（透明）、JPG（含 EXIF 方向）、ICO（多尺寸），确认预览比例正确、
+   透明区域显示棋盘格、JPG 提示不透明背景；
+6. 分别导入到本机禁用、合规声明、用户自定义模式，确认只影响当前模式；
+7. 检查 `TDA-DATA:/tda/mode-<模式>.png` 与 `config.ini` 中对应 `logo=`；
+8. 再次导入另一张图，确认旧图备份为 `mode-<模式>.bak`；
+9. 选择损坏 PNG、超过 10 MB 文件、扩展名与内容不一致文件，确认提示明确且
+   原 LOGO 不变；
+10. 导入成功后等待 USB 安全卸载提示，拔出 U 盘；重启、断电再上电，确认
+    三种模式 LOGO 均正常；
+11. 在每种模式按 `D` 恢复默认 LOGO，确认恢复为对应内置 LOGO；
+12. 查看“操作日志”，确认记录时间、模式、分区、文件名、类型、尺寸和结果。
+
 ## 6. 验收记录表
 
 | 编号 | 测试项 | 预期 | 结果 |
@@ -277,6 +297,15 @@ qemu-system-x86_64 -m 1024 \
 | 45 | 自定义布局预览/导入导出/恢复默认 | 预览一致，导出后可导入，恢复默认可用 | ☐ |
 | 46 | 模式配置回退 | 配置缺失或 LOGO 损坏时回退对应模式默认值 | ☐ |
 | 47 | 各模式安全底线 | F2 登录、F8/F6 二次确认均有效，取消/超时不执行 | ☐ |
+| 48 | USB 分区识别 | FAT32、exFAT、NTFS 及多分区 U 盘均正确列出 | ☐ |
+| 49 | USB 只读挂载 | 不向 U 盘写入，界面标注只读 | ☐ |
+| 50 | 三种模式 USB 导入互不影响 | 各模式 LOGO 独立，重启保持 | ☐ |
+| 51 | PNG/JPG/ICO 与中英文文件名 | 预览、导入、显示正确；EXIF/ICO 处理正确 | ☐ |
+| 52 | 损坏/超大/格式不符文件 | 提示明确，原 LOGO 和配置不被破坏 | ☐ |
+| 53 | 原子替换与备份 | 生成 `mode-*.png` 与 `.bak`，失败可回滚 | ☐ |
+| 54 | 移除 USB 后重启/断电 | LOGO 仍正常显示 | ☐ |
+| 55 | 恢复默认 LOGO | 对应模式恢复内置 LOGO | ☐ |
+| 56 | USB 导入操作日志 | 记录时间、模式、文件、类型、尺寸、结果 | ☐ |
 
 ## 7. 本次构建验证记录
 
@@ -327,6 +356,10 @@ qemu-system-x86_64 -m 1024 \
   磁盘信息、五个步骤和完成状态；
 - 最终交付版以 `DEV=0` 构建（无串口调试输出/探测代码），BIOS 光盘启动、
   安装程序入口与取消返回均正常；交付 ISO 校验以 `dist/*.iso.sha256` 为准。
+- v1.3.0 复验：USB LOGO 导入在 FAT32、exFAT、NTFS 和双分区 U 盘镜像下
+  完成只读挂载、分区选择、中英文文件名、PNG/JPG/ICO 预览与导入；损坏和
+  超过 10 MB 文件被拒绝；三种模式分别导入互不影响；旧 LOGO 生成
+  `mode-*.bak`，恢复默认有效；移除 U 盘并重启后 LOGO 保持；操作日志记录完整；
 - v1.2.0 复验：管理界面切换三种显示模式并二次确认；本机禁用模式完整布局；
   合规声明模式仅显示 LOGO、声明和右下角快捷键提示；用户自定义模式布局编辑器
   可增删元素、调整属性、实时预览；三种模式 LOGO/文字独立保存，写入

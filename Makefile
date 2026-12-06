@@ -1,6 +1,6 @@
 CC ?= gcc
 KVER ?= $(shell uname -r)
-VERSION ?= 1.2.0
+VERSION ?= 1.3.0
 DEV ?= 0
 BUILD_DATE ?= $(shell date +%Y-%m-%d)
 
@@ -18,7 +18,7 @@ CFLAGS := -O2 -g -Wall -Wextra -Wno-unused-parameter -std=gnu11 -MMD -MP \
 LDFLAGS := -static
 LIBS := $(shell pkg-config --libs freetype2) -lpng16 -lz -lbz2 -lbrotlidec -lbrotlicommon -lm
 
-APP_SRCS := util.c sha256.c config.c storage.c gfx.c font.c image.c \
+APP_SRCS := util.c sha256.c config.c storage.c usb.c gfx.c font.c image.c \
             input.c ime.c ui.c main.c
 APP_OBJS := $(addprefix $(OBJDIR)/,$(APP_SRCS:.c=.o))
 INST_SRCS := util.c gfx.c font.c input.c install.c

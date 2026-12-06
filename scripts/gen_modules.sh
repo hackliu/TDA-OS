@@ -8,7 +8,9 @@ KVER="${1:?kernel version required}"
 OUTDIR="${2:?output module dir required}"
 HEADER="${3:?modules.h path required}"
 
-MODS=(usbhid hid_generic usb-storage uas nls_utf8 nls_iso8859_1 ahci
+MODS=(usbhid hid_generic usb-storage uas
+      vfat fat msdos exfat ntfs3 ntfs nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii
+      ahci
       ata_piix nvme vmd mmc_block sdhci sdhci_pci
       virtio_blk virtio_scsi virtio_pci
       vmw_pvscsi mptspi mptsas mpt3sas mpt2sas megaraid_sas hpsa aacraid

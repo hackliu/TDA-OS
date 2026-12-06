@@ -49,8 +49,10 @@ mode=disabled
 # Legacy alias for the disabled mode. New configurations also use
 # [mode_disabled], [mode_compliance] and [mode_custom].
 [appearance]
-# logo=mode-disabled.png selects a per-mode custom image.
-# Leave logo empty to use one of the built-in logos.
+# logo=mode-disabled.png selects a per-mode custom image.  Images imported
+# from USB are always stored as TDA-DATA:/tda/mode-<mode>.png; the previous
+# custom image is backed up as mode-<mode>.bak.  Leave logo empty to use one
+# of the built-in logos.
 logo=
 # logo | gb | login
 logo_builtin=logo

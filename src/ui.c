@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/reboot.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -22,10 +23,11 @@
 #include "ime.h"
 #include "input.h"
 #include "storage.h"
+#include "usb.h"
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.2.0"
+#define TDA_VERSION "1.3.0"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__
@@ -95,8 +97,20 @@ typedef enum {
     MODAL_TOGGLES,
     MODAL_ELEM,
     MODAL_COMPLIANCE_RISK,
+    MODAL_USB,
     MODAL_EXIT_DIRTY
 } Modal;
+
+/* USB import wizard stages. */
+enum {
+    USB_STAGE_PARTITION = 0,
+    USB_STAGE_BROWSE,
+    USB_STAGE_CONFIRM
+};
+
+#define USB_IMPORT_MAX_BYTES (10u * 1024u * 1024u)
+#define USB_LIST_ROWS 12
+#define USB_PART_ROWS 8
 
 #define SEC_ROWS 7
 #define MODE_ROWS 17
@@ -200,6 +214,33 @@ struct Ui {
     int has_mode_logo;
     char mode_logo_loaded[128];
 
+    int usb_stage;
+    UsbVolume usb_vols[USB_VOLUME_MAX];
+    int usb_vol_count;
+    int usb_vol_sel;
+    int usb_vol_scroll;
+    int usb_mounted;
+    char usb_mount[256];
+    char usb_dev[64];
+    char usb_fs[16];
+    char usb_fs_label[24];
+    char usb_vol_label[64];
+    char usb_cwd[512];
+    UsbEntry usb_entries[USB_ENTRY_MAX];
+    int usb_entry_count;
+    int usb_entry_sel;
+    int usb_entry_scroll;
+    uint64_t usb_next_scan;
+    unsigned char *usb_data;
+    size_t usb_data_len;
+    char usb_file_name[256];
+    char usb_file_rel[512];
+    char usb_file_type[16];
+    int usb_file_w;
+    int usb_file_h;
+    int usb_source_has_alpha;
+    char usb_notice[320];
+
     int input_count;
 };
 
@@ -288,8 +329,42 @@ static void set_modal(Ui *u, Modal m, const char *title, const char *text)
     u->needs_render = 1;
 }
 
+static void usb_reset_file(Ui *u)
+{
+    free(u->usb_data);
+    u->usb_data = NULL;
+    u->usb_data_len = 0;
+    u->usb_file_name[0] = '\0';
+    u->usb_file_rel[0] = '\0';
+    u->usb_file_type[0] = '\0';
+    u->usb_file_w = u->usb_file_h = 0;
+    u->usb_source_has_alpha = 0;
+}
+
+static void usb_release(Ui *u)
+{
+    if (u->usb_mounted && u->usb_mount[0]) {
+        char err[256] = "";
+        if (usb_umount(u->usb_mount, err, sizeof(err)) < 0) {
+            storage_log(u->cfg, "USB 卸载失败：%s", err);
+        } else {
+            storage_log(u->cfg, "USB 已只读卸载，可以安全拔出");
+        }
+        u->usb_mounted = 0;
+        u->usb_mount[0] = '\0';
+    }
+    usb_reset_file(u);
+    u->usb_stage = USB_STAGE_PARTITION;
+    u->usb_entry_count = 0;
+    u->usb_entry_sel = u->usb_entry_scroll = 0;
+    u->usb_cwd[0] = '\0';
+}
+
 static void close_modal(Ui *u)
 {
+    if (u->modal == MODAL_USB) {
+        usb_release(u);
+    }
     u->modal = MODAL_NONE;
     if (u->logo_preview.rgba) {
         image_free(&u->logo_preview);
@@ -419,6 +494,7 @@ static int logo_files_scan(Ui *u)
             if (!has_suffix_nocase(de->d_name, ".png") &&
                 !has_suffix_nocase(de->d_name, ".jpg") &&
                 !has_suffix_nocase(de->d_name, ".jpeg") &&
+                !has_suffix_nocase(de->d_name, ".ico") &&
                 !has_suffix_nocase(de->d_name, ".bmp")) {
                 continue;
             }
@@ -1938,6 +2014,9 @@ static int logo_item_is_active(Ui *u, int index)
     return index == active;
 }
 
+static void usb_begin_import(Ui *u);
+static void restore_mode_logo_default(Ui *u);
+
 static void open_logo_picker(Ui *u)
 {
     logo_files_scan(u);
@@ -1952,7 +2031,7 @@ static void open_logo_picker(Ui *u)
              config_warnmode_name_zh(u->cfg->warning_mode),
              config_warnmode_name_en(u->cfg->warning_mode));
     set_modal(u, MODAL_LOGO, title,
-              "选择内置 Logo.png、GB.png、Login.png，也可使用 /tda/logo/ 目录中的图像。");
+              "选择内置 Logo 或本机图像，也可按 U 从 USB 导入。");
 }
 
 static void apply_logo_choice(Ui *u)
@@ -1988,7 +2067,7 @@ static void apply_logo_choice(Ui *u)
     if (image_load(src, &probe, 4096, 4 * 1024 * 1024) < 0) {
         free(data);
         snprintf(u->modal_err, sizeof(u->modal_err),
-                 "图像格式无效，请使用 PNG/JPG/BMP / Invalid image");
+                 "图像格式无效，请使用 PNG/JPG/ICO/BMP / Invalid image");
         return;
     }
     image_free(&probe);
@@ -2016,6 +2095,553 @@ static void apply_logo_choice(Ui *u)
     save_mode_change(u, what);
     reload_mode_logo(u);
     close_modal(u);
+}
+
+
+/* ------------------------------------------------------------------ */
+/* USB logo import                                                    */
+/* ------------------------------------------------------------------ */
+
+static int usb_ext_format(const char *name)
+{
+    if (has_suffix_nocase(name, ".png")) return IMG_FMT_PNG;
+    if (has_suffix_nocase(name, ".jpg") || has_suffix_nocase(name, ".jpeg")) {
+        return IMG_FMT_JPEG;
+    }
+    if (has_suffix_nocase(name, ".ico")) return IMG_FMT_ICO;
+    if (has_suffix_nocase(name, ".bmp")) return IMG_FMT_BMP;
+    return IMG_FMT_UNKNOWN;
+}
+
+static void human_size(uint64_t bytes, char *out, size_t n)
+{
+    if (bytes >= (uint64_t)1024 * 1024) {
+        snprintf(out, n, "%.2f MB", (double)bytes / (1024.0 * 1024.0));
+    } else if (bytes >= 1024) {
+        snprintf(out, n, "%.1f KB", (double)bytes / 1024.0);
+    } else {
+        snprintf(out, n, "%llu B", (unsigned long long)bytes);
+    }
+}
+
+static void log_clean(char *dst, size_t n, const char *src)
+{
+    size_t j = 0;
+    for (const unsigned char *p = (const unsigned char *)(src ? src : "");
+         *p && j + 1 < n; p++) {
+        if (*p < 0x20 || *p == 0x7F) {
+            dst[j++] = '?';
+        } else {
+            dst[j++] = (char)*p;
+        }
+    }
+    dst[j] = '\0';
+}
+
+static void list_scroll_fix(int sel, int count, int visible, int *scroll)
+{
+    if (sel < *scroll) {
+        *scroll = sel;
+    }
+    if (visible > 0 && sel >= *scroll + visible) {
+        *scroll = sel - visible + 1;
+    }
+    if (*scroll < 0) {
+        *scroll = 0;
+    }
+    if (count <= 0) {
+        *scroll = 0;
+    }
+}
+
+static void usb_rescan(Ui *u)
+{
+    char err[256] = "";
+    int n = usb_scan(u->usb_vols, USB_VOLUME_MAX, u->st->device,
+                     err, sizeof(err));
+    u->usb_vol_count = n;
+    if (n > 0) {
+        if (u->usb_vol_sel >= n) {
+            u->usb_vol_sel = n - 1;
+        }
+        if (u->usb_vol_sel < 0) {
+            u->usb_vol_sel = 0;
+        }
+        u->usb_notice[0] = '\0';
+    } else {
+        u->usb_vol_sel = 0;
+        snprintf(u->usb_notice, sizeof(u->usb_notice), "%s",
+                 err[0] ? err : "未检测到 USB 分区 / No USB partition found");
+    }
+    list_scroll_fix(u->usb_vol_sel, u->usb_vol_count, USB_PART_ROWS,
+                    &u->usb_vol_scroll);
+    u->usb_next_scan = u->now_ms + 2000;
+    u->modal_err[0] = '\0';
+    u->needs_render = 1;
+}
+
+static void usb_load_dir(Ui *u)
+{
+    UsbEntry tmp[USB_ENTRY_MAX];
+    int truncated = 0;
+    char err[256] = "";
+    int n = usb_list(u->usb_mount, u->usb_cwd, tmp, USB_ENTRY_MAX - 1,
+                     &truncated, err, sizeof(err));
+    if (n < 0) {
+        snprintf(u->modal_err, sizeof(u->modal_err), "%s", err);
+        u->usb_entry_count = 0;
+        u->usb_entry_sel = u->usb_entry_scroll = 0;
+        return;
+    }
+    int pos = 0;
+    if (u->usb_cwd[0]) {
+        snprintf(u->usb_entries[pos].name, sizeof(u->usb_entries[pos].name),
+                 "%s", "..");
+        u->usb_entries[pos].is_dir = 1;
+        u->usb_entries[pos].size = 0;
+        pos++;
+    }
+    if (n > 0) {
+        memcpy(u->usb_entries + pos, tmp, (size_t)n * sizeof(tmp[0]));
+    }
+    u->usb_entry_count = pos + n;
+    u->usb_entry_sel = 0;
+    u->usb_entry_scroll = 0;
+    u->modal_err[0] = '\0';
+    if (truncated) {
+        snprintf(u->usb_notice, sizeof(u->usb_notice),
+                 "目录文件过多，仅显示前 %d 个 / Listing truncated", n);
+    } else {
+        u->usb_notice[0] = '\0';
+    }
+    u->needs_render = 1;
+}
+
+static void usb_go_parent(Ui *u)
+{
+    if (!u->usb_cwd[0]) {
+        return;
+    }
+    char *slash = strrchr(u->usb_cwd, '/');
+    if (slash) {
+        *slash = '\0';
+    } else {
+        u->usb_cwd[0] = '\0';
+    }
+    usb_load_dir(u);
+}
+
+static int usb_enter_entry(Ui *u);
+
+static void usb_select_file(Ui *u)
+{
+    if (u->usb_entry_sel < 0 || u->usb_entry_sel >= u->usb_entry_count) {
+        return;
+    }
+    UsbEntry *e = &u->usb_entries[u->usb_entry_sel];
+    if (e->is_dir || strcmp(e->name, "..") == 0) {
+        return;
+    }
+    char rel[512];
+    int n = snprintf(rel, sizeof(rel), "%s%s%s", u->usb_cwd,
+                     u->usb_cwd[0] ? "/" : "", e->name);
+    if (n < 0 || (size_t)n >= sizeof(rel)) {
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "路径过长 / Path too long");
+        return;
+    }
+    unsigned char *data = NULL;
+    size_t len = 0;
+    char err[256] = "";
+    if (usb_read(u->usb_mount, rel, USB_IMPORT_MAX_BYTES,
+                 &data, &len, err, sizeof(err)) < 0) {
+        snprintf(u->modal_err, sizeof(u->modal_err), "%s", err);
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 分区=%s(%s) 文件=\"%s\" 结果=失败（%s）",
+                    config_warnmode_name_zh(u->cfg->warning_mode),
+                    u->usb_dev, u->usb_fs, e->name, err);
+        u->needs_render = 1;
+        return;
+    }
+    int ext_fmt = usb_ext_format(e->name);
+    int actual = image_sniff(data, len);
+    if (ext_fmt == IMG_FMT_UNKNOWN || actual == IMG_FMT_UNKNOWN ||
+        ext_fmt != actual) {
+        free(data);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "文件扩展名与实际内容不一致 / Extension does not match content");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 分区=%s(%s) 文件=\"%s\" 结果=失败（扩展名与内容不一致）",
+                    config_warnmode_name_zh(u->cfg->warning_mode),
+                    u->usb_dev, u->usb_fs, e->name);
+        u->needs_render = 1;
+        return;
+    }
+    Image img;
+    if (image_load_mem(data, len, &img, 4096, 16u * 1024u * 1024u) < 0) {
+        free(data);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "图像损坏或尺寸超出限制 / Corrupt image or unsupported dimensions");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 分区=%s(%s) 文件=\"%s\" 结果=失败（图像损坏或尺寸超限）",
+                    config_warnmode_name_zh(u->cfg->warning_mode),
+                    u->usb_dev, u->usb_fs, e->name);
+        u->needs_render = 1;
+        return;
+    }
+    if (img.w < 16 || img.h < 16) {
+        image_free(&img);
+        free(data);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "图像尺寸过小（至少 16×16） / Image is too small");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 分区=%s(%s) 文件=\"%s\" 结果=失败（尺寸过小）",
+                    config_warnmode_name_zh(u->cfg->warning_mode),
+                    u->usb_dev, u->usb_fs, e->name);
+        u->needs_render = 1;
+        return;
+    }
+    int has_alpha = 0;
+    if (actual == IMG_FMT_PNG || actual == IMG_FMT_ICO) {
+        size_t px = (size_t)img.w * (size_t)img.h;
+        for (size_t i = 0; i < px; i++) {
+            if (img.rgba[i * 4 + 3] != 255) {
+                has_alpha = 1;
+                break;
+            }
+        }
+        if (!has_alpha && actual == IMG_FMT_ICO) {
+            for (size_t i = 0; i < px; i++) {
+                if (img.rgba[i * 4 + 3] == 0) {
+                    has_alpha = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (u->has_preview) {
+        image_free(&u->logo_preview);
+    }
+    u->logo_preview = img;
+    u->has_preview = 1;
+    u->preview_index = -1;
+    free(u->usb_data);
+    u->usb_data = data;
+    u->usb_data_len = len;
+    snprintf(u->usb_file_name, sizeof(u->usb_file_name), "%s", e->name);
+    snprintf(u->usb_file_rel, sizeof(u->usb_file_rel), "%s", rel);
+    snprintf(u->usb_file_type, sizeof(u->usb_file_type), "%s",
+             image_format_name(actual));
+    u->usb_file_w = img.w;
+    u->usb_file_h = img.h;
+    u->usb_source_has_alpha = has_alpha;
+    u->usb_stage = USB_STAGE_CONFIRM;
+    u->usb_notice[0] = '\0';
+    u->modal_err[0] = '\0';
+    u->needs_render = 1;
+}
+
+static int usb_enter_entry(Ui *u)
+{
+    if (u->usb_entry_sel < 0 || u->usb_entry_sel >= u->usb_entry_count) {
+        return 0;
+    }
+    UsbEntry *e = &u->usb_entries[u->usb_entry_sel];
+    if (!e->is_dir) {
+        usb_select_file(u);
+        return 0;
+    }
+    if (strcmp(e->name, "..") == 0) {
+        usb_go_parent(u);
+        return 0;
+    }
+    char next[512];
+    int n = snprintf(next, sizeof(next), "%s%s%s", u->usb_cwd,
+                     u->usb_cwd[0] ? "/" : "", e->name);
+    if (n < 0 || (size_t)n >= sizeof(next)) {
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "路径过长 / Path too long");
+        u->needs_render = 1;
+        return 0;
+    }
+    snprintf(u->usb_cwd, sizeof(u->usb_cwd), "%s", next);
+    usb_load_dir(u);
+    return 0;
+}
+
+static void usb_begin_import(Ui *u)
+{
+    if (!u->st->persistent) {
+        set_modal(u, MODAL_MESSAGE, "无法导入 / Import unavailable",
+                  "未检测到 TDA-DATA 持久化分区，导入的 LOGO 无法长期保存。\n"
+                  "No persistent TDA-DATA partition; the imported logo cannot be stored.");
+        return;
+    }
+    usb_release(u);
+    u->usb_vol_count = 0;
+    u->usb_vol_sel = u->usb_vol_scroll = 0;
+    u->usb_stage = USB_STAGE_PARTITION;
+    u->usb_notice[0] = '\0';
+    u->modal_err[0] = '\0';
+    char title[160];
+    snprintf(title, sizeof(title), "从 USB 导入 LOGO / Import logo from USB");
+    set_modal(u, MODAL_USB, title,
+              "USB 仅以只读方式挂载；导入后文件复制到 TDA-DATA。");
+    usb_rescan(u);
+}
+
+static void usb_mount_selected(Ui *u)
+{
+    if (u->usb_vol_sel < 0 || u->usb_vol_sel >= u->usb_vol_count) {
+        return;
+    }
+    if (u->usb_mounted) {
+        usb_release(u);
+    }
+    UsbVolume *v = &u->usb_vols[u->usb_vol_sel];
+    char mnt[256] = "";
+    char err[256] = "";
+    if (usb_mount(v, mnt, sizeof(mnt), err, sizeof(err)) < 0) {
+        snprintf(u->modal_err, sizeof(u->modal_err), "%s", err);
+        u->usb_stage = USB_STAGE_PARTITION;
+        u->usb_mounted = 0;
+        storage_log(u->cfg, "USB LOGO 导入失败：分区=%s(%s) 结果=失败（%s）",
+                    v->dev, v->fs_label, err);
+        u->needs_render = 1;
+        return;
+    }
+    u->usb_mounted = 1;
+    snprintf(u->usb_mount, sizeof(u->usb_mount), "%s", mnt);
+    snprintf(u->usb_dev, sizeof(u->usb_dev), "%s", v->dev);
+    snprintf(u->usb_fs, sizeof(u->usb_fs), "%s", v->fs_label);
+    snprintf(u->usb_fs_label, sizeof(u->usb_fs_label), "%s", v->fs_label);
+    snprintf(u->usb_vol_label, sizeof(u->usb_vol_label), "%s", v->label);
+    u->usb_cwd[0] = '\0';
+    u->usb_stage = USB_STAGE_BROWSE;
+    u->modal_err[0] = '\0';
+    usb_load_dir(u);
+    storage_log(u->cfg, "USB LOGO 导入：挂载 %s（%s，只读）",
+                v->dev, v->fs_label);
+}
+
+static void restore_mode_logo_default(Ui *u)
+{
+    int mode = u->cfg->warning_mode;
+    WarnMode *m = current_mode(u);
+    char old_logo[sizeof(m->logo)];
+    snprintf(old_logo, sizeof(old_logo), "%s", m->logo);
+    int old_builtin = m->logo_builtin;
+    m->logo[0] = '\0';
+    m->logo_builtin = (mode == WARN_MODE_COMPLIANCE) ? 1 : 0;
+    char what[200];
+    snprintf(what, sizeof(what), "%s LOGO 恢复默认",
+             config_warnmode_name_zh(mode));
+    if (save_mode_change(u, what) < 0) {
+        snprintf(m->logo, sizeof(m->logo), "%s", old_logo);
+        m->logo_builtin = old_builtin;
+        u->needs_render = 1;
+        return;
+    }
+    reload_mode_logo(u);
+    close_modal(u);
+    toast(u, COL_GREEN, "LOGO 已恢复默认 / Default logo restored");
+}
+
+static void usb_import_confirm(Ui *u)
+{
+    if (!u->has_preview || !u->usb_data || u->usb_data_len == 0) {
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "没有可导入的图像 / No image selected");
+        return;
+    }
+    int mode = u->cfg->warning_mode;
+    WarnMode *m = current_mode(u);
+    /* The file was read when it was selected.  Re-read it before replacing
+       the stored logo so unplugging or modifying the USB drive aborts the
+       import instead of using stale data. */
+    unsigned char *verify = NULL;
+    size_t verify_len = 0;
+    char verr[256] = "";
+    if (!u->usb_mounted ||
+        usb_read(u->usb_mount, u->usb_file_rel, USB_IMPORT_MAX_BYTES,
+                 &verify, &verify_len, verr, sizeof(verr)) < 0) {
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "USB 读取失败，导入已中止：%s", verr[0] ? verr : "USB 已拔出");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（USB 读取失败：%s）",
+                    config_warnmode_name_zh(mode), u->usb_file_name,
+                    verr[0] ? verr : "USB removed");
+        u->needs_render = 1;
+        return;
+    }
+    if (verify_len != u->usb_data_len ||
+        memcmp(verify, u->usb_data, verify_len) != 0) {
+        free(verify);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "USB 文件已变化，导入已中止 / File changed on USB");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（USB 文件已变化）",
+                    config_warnmode_name_zh(mode), u->usb_file_name);
+        u->needs_render = 1;
+        return;
+    }
+    free(verify);
+    unsigned char *png = NULL;
+    size_t png_len = 0;
+    if (image_encode_png(&u->logo_preview, &png, &png_len) < 0 || !png) {
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "无法生成标准 PNG / Cannot encode PNG");
+        return;
+    }
+    struct statvfs sv;
+    if (statvfs(u->cfg->data_dir, &sv) < 0) {
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "无法读取存储空间 / Cannot read free space");
+        return;
+    }
+    uint64_t free_bytes = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
+    if (free_bytes < (uint64_t)png_len + 512u * 1024u) {
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "存储空间不足：需要至少 %llu KiB / Not enough storage",
+                 (unsigned long long)((png_len + 512u * 1024u) / 1024u));
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（存储空间不足）",
+                    config_warnmode_name_zh(mode), u->usb_file_name);
+        return;
+    }
+
+    char old_logo[sizeof(m->logo)];
+    snprintf(old_logo, sizeof(old_logo), "%s", m->logo);
+    int old_builtin = m->logo_builtin;
+    char old_path[700] = "";
+    unsigned char *old_data = NULL;
+    size_t old_len = 0;
+    if (old_logo[0]) {
+        snprintf(old_path, sizeof(old_path), "%s/%s", u->cfg->data_dir, old_logo);
+        old_data = read_file(old_path, &old_len, 16u * 1024u * 1024u);
+    }
+    if (old_data && old_len > 0) {
+        char backup[700];
+        snprintf(backup, sizeof(backup), "%s/mode-%s.bak",
+                 u->cfg->data_dir, config_warnmode_slug(mode));
+        if (write_file_atomic(backup, old_data, old_len) < 0) {
+            free(old_data);
+            free(png);
+            snprintf(u->modal_err, sizeof(u->modal_err),
+                     "无法备份原 LOGO，已取消导入 / Cannot back up the old logo");
+            storage_log(u->cfg,
+                        "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（备份失败）",
+                        config_warnmode_name_zh(mode), u->usb_file_name);
+            return;
+        }
+    }
+
+    char final_name[64];
+    snprintf(final_name, sizeof(final_name), "mode-%s.png",
+             config_warnmode_slug(mode));
+    char final_path[700];
+    snprintf(final_path, sizeof(final_path), "%s/%s", u->cfg->data_dir, final_name);
+    char tmp_path[700];
+    snprintf(tmp_path, sizeof(tmp_path), "%s/.%s.import.%ld",
+             u->cfg->data_dir, final_name, (long)getpid());
+    if (write_file_atomic(tmp_path, png, png_len) < 0) {
+        free(old_data);
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "写入临时文件失败，原 LOGO 未更改 / Cannot write temporary file");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（写入失败）",
+                    config_warnmode_name_zh(mode), u->usb_file_name);
+        return;
+    }
+    Image check;
+    int ok = image_load(tmp_path, &check, 4096, 64u * 1024u * 1024u) == 0 &&
+             check.w == u->logo_preview.w && check.h == u->logo_preview.h;
+    if (ok) {
+        image_free(&check);
+    }
+    if (!ok) {
+        unlink(tmp_path);
+        free(old_data);
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "写入校验失败，原 LOGO 未更改 / Verification failed");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（校验失败）",
+                    config_warnmode_name_zh(mode), u->usb_file_name);
+        return;
+    }
+    if (rename(tmp_path, final_path) < 0) {
+        unlink(tmp_path);
+        free(old_data);
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "替换 LOGO 失败，原 LOGO 未更改 / Cannot replace logo");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 文件=\"%s\" 结果=失败（替换失败）",
+                    config_warnmode_name_zh(mode), u->usb_file_name);
+        return;
+    }
+    int dfd = open(u->cfg->data_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd >= 0) {
+        fsync(dfd);
+        close(dfd);
+    }
+    snprintf(m->logo, sizeof(m->logo), "%s", final_name);
+    m->logo_builtin = 0;
+    char what[220];
+    snprintf(what, sizeof(what), "%s LOGO 从 USB 导入（%s）",
+             config_warnmode_name_zh(mode), u->usb_file_name);
+    if (save_mode_change(u, what) < 0) {
+        snprintf(m->logo, sizeof(m->logo), "%s", old_logo);
+        m->logo_builtin = old_builtin;
+        if (old_data && old_len > 0 && strcmp(old_path, final_path) == 0) {
+            write_file_atomic(final_path, old_data, old_len);
+        } else if (strcmp(old_path, final_path) != 0) {
+            unlink(final_path);
+        }
+        free(old_data);
+        free(png);
+        snprintf(u->modal_err, sizeof(u->modal_err),
+                 "配置保存失败，已回滚原 LOGO / Save failed; old logo restored");
+        storage_log(u->cfg,
+                    "USB LOGO 导入失败：模式=%s 分区=%s(%s) 文件=\"%s\" 结果=失败（配置保存失败）",
+                    config_warnmode_name_zh(mode), u->usb_dev, u->usb_fs,
+                    u->usb_file_name);
+        reload_mode_logo(u);
+        return;
+    }
+    if (old_path[0] && strcmp(old_path, final_path) != 0) {
+        const char *base = base_name(old_path);
+        char prefix[64];
+        snprintf(prefix, sizeof(prefix), "mode-%s.", config_warnmode_slug(mode));
+        if (strncmp(base, prefix, strlen(prefix)) == 0) {
+            unlink(old_path);
+        }
+    }
+    free(old_data);
+    free(png);
+    reload_mode_logo(u);
+    char log_name[256];
+    log_clean(log_name, sizeof(log_name), u->usb_file_name);
+    storage_log(u->cfg,
+                "USB LOGO 导入成功：模式=%s 分区=%s(%s) 文件=\"%s\" 类型=%s 尺寸=%dx%d 结果=成功",
+                config_warnmode_name_zh(mode), u->usb_dev, u->usb_fs,
+                log_name, u->usb_file_type, u->usb_file_w, u->usb_file_h);
+    char msg[520];
+    snprintf(msg, sizeof(msg),
+             "已为“%s”导入 LOGO：%s（%dx%d）。\n"
+             "USB 已只读卸载，可以安全拔出；其他显示模式不受影响。\n"
+             "Imported for %s; USB safely unmounted, other modes unchanged.",
+             config_warnmode_name_zh(mode), u->usb_file_name,
+             u->usb_file_w, u->usb_file_h,
+             config_warnmode_name_en(mode));
+    usb_release(u);
+    close_modal(u);
+    set_modal(u, MODAL_MESSAGE, "LOGO 导入成功 / Logo imported", msg);
+    toast(u, COL_GREEN, "LOGO 已导入并立即生效 / Logo imported");
 }
 
 static void render_display_tab(Ui *u)
@@ -2772,6 +3398,220 @@ static void render_modal(Ui *u)
                    "倒计时结束或取消均不会执行操作 / Timeout or cancel performs no action");
         return;
     }
+    if (u->modal == MODAL_USB) {
+        gfx_fill_round(&u->g, Sx(u, 300), Sy(u, 90), Ss(u, 1320), Ss(u, 900),
+                       Ss(u, 24), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, 300), Sy(u, 90), Ss(u, 1320), Ss(u, 900),
+                          Ss(u, 24), Ss(u, 2), COL_BLUE);
+        if (u->usb_stage == USB_STAGE_PARTITION) {
+            txt(u, 350, 164, 32, COL_TEXT, "从 USB 导入 LOGO / Import logo from USB");
+            txt(u, 350, 194, 18, COL_MUTED,
+                "USB 分区仅以只读方式挂载；导入前请确认设备。 / USB is mounted read-only.");
+            if (u->usb_vol_count == 0) {
+                char **lines = NULL;
+                int nl = font_wrap(u->font, u->usb_notice[0] ? u->usb_notice
+                                      : "请插入 U 盘 / Insert a USB drive",
+                                      Ss(u, 23), Ss(u, 1000), &lines, 4, "…");
+                for (int i = 0; i < nl; i++) {
+                    txt_center(u, 960, 350 + i * 42, 23, COL_AMBER, lines[i]);
+                    free(lines[i]);
+                }
+                free(lines);
+                txt_center(u, 960, 570, 20, COL_WHITE_DIM,
+                           "支持 FAT12/16/32、exFAT、NTFS，可识别多分区 U 盘。");
+                txt_center(u, 960, 604, 18, COL_DIM,
+                           "支持 PNG、JPG/JPEG、ICO、BMP，单文件不超过 10 MB。");
+                txt_center(u, 960, 690, 19, COL_MUTED,
+                           "插入或拔出 U 盘后会自动重新扫描；也可以按 R 手动刷新。");
+            } else {
+                txt(u, 380, 248, 15, COL_DIM, "设备 / Device");
+                txt(u, 640, 248, 15, COL_DIM, "文件系统 / FS");
+                txt_right(u, 1120, 248, 15, COL_DIM, "容量 / Size");
+                txt(u, 1160, 248, 15, COL_DIM, "卷标 / Label");
+                for (int row = 0; row < USB_PART_ROWS; row++) {
+                    int idx = u->usb_vol_scroll + row;
+                    if (idx >= u->usb_vol_count) {
+                        break;
+                    }
+                    int y = 262 + row * 62;
+                    int sel = (idx == u->usb_vol_sel);
+                    gfx_fill_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 52),
+                                   Ss(u, 8), sel ? COL_PANEL2 : 0xFF0A111Du);
+                    if (sel) {
+                        gfx_outline_round(&u->g, Sx(u, 370), Sy(u, y), Ss(u, 1190), Ss(u, 52),
+                                          Ss(u, 8), Ss(u, 2), COL_BLUE);
+                    }
+                    UsbVolume *v = &u->usb_vols[idx];
+                    char sz[32];
+                    if (v->bytes >= (uint64_t)1024 * 1024 * 1024) {
+                        snprintf(sz, sizeof(sz), "%.1f GiB",
+                                 (double)v->bytes / (1024.0 * 1024.0 * 1024.0));
+                    } else {
+                        snprintf(sz, sizeof(sz), "%.0f MiB",
+                                 (double)v->bytes / (1024.0 * 1024.0));
+                    }
+                    txt(u, 400, y + 33, 21, sel ? COL_TEXT : COL_WHITE_DIM, v->dev);
+                    txt(u, 640, y + 33, 19, sel ? COL_TEXT : COL_MUTED, v->fs_label);
+                    txt_right(u, 1120, y + 33, 18, COL_MUTED, sz);
+                    txt_clip_px(u, Sx(u, 1160), Sy(u, y + 33), Ss(u, 17), COL_DIM,
+                                v->label[0] ? v->label : "—",
+                                Sx(u, 1160), Sx(u, 1530));
+                }
+            }
+            if (u->modal_err[0]) {
+                txt_center(u, 960, 908, 19, COL_ACCENT, u->modal_err);
+            }
+            txt_center(u, 960, 950, 18, COL_DIM,
+                       "↑↓ 选择 · Enter 只读挂载 · R 刷新 · Esc 取消 / Arrows, Enter, R, Esc");
+            return;
+        }
+        if (u->usb_stage == USB_STAGE_BROWSE) {
+            txt(u, 350, 160, 31, COL_TEXT, "浏览 USB 文件 / Browse USB files");
+            char path[700];
+            snprintf(path, sizeof(path), "%s / %s%s",
+                     u->usb_vol_label[0] ? u->usb_vol_label : u->usb_dev,
+                     u->usb_cwd[0] ? u->usb_cwd : "根目录 / root",
+                     u->usb_cwd[0] ? "" : "");
+            txt_clip_px(u, Sx(u, 350), Sy(u, 194), Ss(u, 17), COL_MUTED, path,
+                        Sx(u, 350), Sx(u, 1480));
+            char info[160];
+            snprintf(info, sizeof(info), "%s · 只读 / read-only", u->usb_fs);
+            txt_right(u, 1510, 194, 16, COL_GREEN, info);
+            for (int row = 0; row < USB_LIST_ROWS; row++) {
+                int idx = u->usb_entry_scroll + row;
+                if (idx >= u->usb_entry_count) {
+                    break;
+                }
+                int y = 230 + row * 52;
+                int sel = (idx == u->usb_entry_sel);
+                gfx_fill_round(&u->g, Sx(u, 340), Sy(u, y), Ss(u, 830), Ss(u, 44),
+                               Ss(u, 7), sel ? COL_PANEL2 : 0xFF0A111Du);
+                if (sel) {
+                    gfx_outline_round(&u->g, Sx(u, 340), Sy(u, y), Ss(u, 830), Ss(u, 44),
+                                      Ss(u, 7), Ss(u, 2), COL_BLUE);
+                }
+                UsbEntry *e = &u->usb_entries[idx];
+                char label[300];
+                if (strcmp(e->name, "..") == 0) {
+                    snprintf(label, sizeof(label), "‹ 上级目录 / Parent");
+                } else if (e->is_dir) {
+                    snprintf(label, sizeof(label), "▸ %s/", e->name);
+                } else {
+                    snprintf(label, sizeof(label), "%s", e->name);
+                }
+                txt_clip_px(u, Sx(u, 370), Sy(u, y + 29), Ss(u, 19),
+                            e->is_dir ? (sel ? COL_TEXT : COL_BLUE)
+                                      : (sel ? COL_TEXT : COL_WHITE_DIM),
+                            label, Sx(u, 370), Sx(u, 990));
+                if (!e->is_dir) {
+                    char sz[32];
+                    if (e->size >= 1024 * 1024) {
+                        snprintf(sz, sizeof(sz), "%.1f MiB",
+                                 (double)e->size / (1024.0 * 1024.0));
+                    } else {
+                        snprintf(sz, sizeof(sz), "%.0f KiB",
+                                 (double)e->size / 1024.0);
+                    }
+                    txt_right(u, 1140, y + 29, 16, COL_DIM, sz);
+                }
+            }
+            gfx_fill_round(&u->g, Sx(u, 1200), Sy(u, 230), Ss(u, 370), Ss(u, 520),
+                           Ss(u, 14), 0xFF0A111Du);
+            gfx_outline_round(&u->g, Sx(u, 1200), Sy(u, 230), Ss(u, 370), Ss(u, 520),
+                              Ss(u, 14), Ss(u, 1), COL_BORDER);
+            txt(u, 1230, 270, 20, COL_TEXT, "USB 信息 / USB");
+            txt(u, 1230, 306, 16, COL_WHITE_DIM, u->usb_dev);
+            txt(u, 1230, 334, 16, COL_MUTED, u->usb_fs);
+            txt(u, 1230, 362, 16, COL_MUTED, "只读挂载 / Read-only");
+            txt(u, 1230, 414, 18, COL_TEXT, "允许格式 / Formats");
+            txt(u, 1230, 444, 16, COL_WHITE_DIM, "PNG（保留透明）");
+            txt(u, 1230, 470, 16, COL_WHITE_DIM, "JPG/JPEG（不透明）");
+            txt(u, 1230, 496, 16, COL_WHITE_DIM, "ICO（自动选尺寸）");
+            txt(u, 1230, 522, 16, COL_WHITE_DIM, "BMP");
+            txt(u, 1230, 566, 16, COL_AMBER, "单文件 ≤ 10 MB");
+            txt(u, 1230, 592, 16, COL_AMBER, "最大 4096×4096");
+            txt(u, 1230, 636, 15, COL_DIM, "仅显示支持的图像文件；");
+            txt(u, 1230, 658, 15, COL_DIM, "符号链接和特殊文件被忽略。");
+            if (u->modal_err[0]) {
+                txt_center(u, 960, 910, 19, COL_ACCENT, u->modal_err);
+            }
+            if (u->usb_notice[0]) {
+                txt_center(u, 960, 910, 17, COL_AMBER, u->usb_notice);
+            }
+            txt_center(u, 960, 950, 18, COL_DIM,
+                       "↑↓ 选择 · Enter 打开/选择 · Backspace 上级 · R 刷新 · U 安全弹出 · Esc 返回");
+            return;
+        }
+        /* Confirmation */
+        txt(u, 350, 160, 31, COL_TEXT, "确认替换 LOGO / Confirm logo replacement");
+        char sub[300];
+        snprintf(sub, sizeof(sub), "目标模式：%s / %s",
+                 config_warnmode_name_zh(u->cfg->warning_mode),
+                 config_warnmode_name_en(u->cfg->warning_mode));
+        txt(u, 350, 194, 18, COL_AMBER, sub);
+        /* Checkerboard makes PNG transparency visible. */
+        for (int yy = 0; yy < 520; yy += 26) {
+            for (int xx = 0; xx < 620; xx += 26) {
+                uint32_t c = (((xx / 26) + (yy / 26)) & 1)
+                    ? 0xFF172234u : 0xFF0B111Cu;
+                gfx_fill(&u->g, Sx(u, 350 + xx), Sy(u, 226 + yy),
+                         Ss(u, 26), Ss(u, 26), c);
+            }
+        }
+        gfx_outline_round(&u->g, Sx(u, 350), Sy(u, 226), Ss(u, 620), Ss(u, 520),
+                          Ss(u, 10), Ss(u, 1), COL_BORDER);
+        if (u->has_preview) {
+            int maxw = Ss(u, 560), maxh = Ss(u, 460);
+            int w = maxw, h = (int)((double)maxw * u->logo_preview.h / u->logo_preview.w);
+            if (h > maxh) {
+                h = maxh;
+                w = (int)((double)maxh * u->logo_preview.w / u->logo_preview.h);
+            }
+            gfx_image_rgba(&u->g, Sx(u, 660) - w / 2, Sy(u, 486) - h / 2,
+                           w, h, u->logo_preview.rgba,
+                           u->logo_preview.w, u->logo_preview.h);
+        }
+        txt_center(u, 660, 780, 16, COL_DIM,
+                   "预览：透明区域显示棋盘格 / Checkerboard shows transparency");
+        txt(u, 1010, 250, 19, COL_DIM, "文件 / File");
+        txt_clip_px(u, Sx(u, 1010), Sy(u, 278), Ss(u, 20), COL_TEXT,
+                    u->usb_file_name, Sx(u, 1010), Sx(u, 1530));
+        char meta[220];
+        char sizebuf[32];
+        human_size(u->usb_data_len, sizebuf, sizeof(sizebuf));
+        snprintf(meta, sizeof(meta), "%s · %dx%d · %s",
+                 u->usb_file_type, u->usb_file_w, u->usb_file_h, sizebuf);
+        txt(u, 1010, 314, 17, COL_WHITE_DIM, meta);
+        txt(u, 1010, 344, 16, COL_MUTED,
+            u->usb_source_has_alpha ? "含透明通道 / Transparency preserved"
+                                    : "不透明图像 / Opaque image");
+        if (!u->usb_source_has_alpha) {
+            txt(u, 1010, 368, 15, COL_AMBER,
+                "无透明通道，按原图背景显示 / Opaque image");
+        }
+        txt(u, 1010, 414, 18, COL_TEXT, "导入后 / After import");
+        txt(u, 1010, 444, 16, COL_WHITE_DIM,
+            "• 当前模式立即刷新，其他模式不变。");
+        txt(u, 1010, 470, 16, COL_WHITE_DIM,
+            "• 原 LOGO 备份为 mode-<模式>.bak。");
+        txt(u, 1010, 496, 16, COL_WHITE_DIM,
+            "• 文件复制到 TDA-DATA，不保存 USB 路径。");
+        txt(u, 1010, 522, 16, COL_WHITE_DIM,
+            "• 导入后 USB 只读卸载，可安全拔出。");
+        txt(u, 1010, 566, 15, COL_DIM,
+            "写入采用临时文件、回读校验和原子替换；");
+        txt(u, 1010, 588, 15, COL_DIM,
+            "失败时保留原 LOGO。");
+        if (u->modal_err[0]) {
+            txt_center(u, 960, 850, 19, COL_ACCENT, u->modal_err);
+        }
+        txt_center(u, 960, 912, 20, COL_TEXT,
+                   "[Enter / Y] 确认导入    [Esc / N] 返回    [U] 安全弹出");
+        txt_center(u, 960, 946, 16, COL_DIM,
+                   "仅替换当前显示模式的 LOGO / Current display mode only");
+        return;
+    }
+
     if (u->modal == MODAL_LOGO) {
         gfx_fill_round(&u->g, Sx(u, 360), Sy(u, 150), Ss(u, 1200), Ss(u, 780),
                        Ss(u, 24), COL_PANEL);
@@ -2780,6 +3620,8 @@ static void render_modal(Ui *u)
         txt(u, 410, 224, 34, COL_TEXT, u->modal_title);
         txt(u, 410, 254, 18, COL_MUTED,
             "↑↓ 选择 · Enter 应用 · Esc 取消 / Select with arrows, Enter to apply");
+        txt(u, 410, 278, 17, COL_AMBER,
+            "U 从 USB 导入 LOGO · D 恢复默认 LOGO / U import from USB, D restore default");
         int visible = 8;
         for (int i = 0; i < u->logo_count && i < visible; i++) {
             int y = 296 + i * 72;
@@ -3477,10 +4319,129 @@ static void handle_edit_key(Ui *u, KeyEvent *ev)
     u->needs_render = 1;
 }
 
+static void usb_back_to_browse(Ui *u)
+{
+    usb_reset_file(u);
+    if (u->has_preview) {
+        image_free(&u->logo_preview);
+        u->has_preview = 0;
+    }
+    u->usb_stage = USB_STAGE_BROWSE;
+    u->modal_err[0] = '\0';
+    u->needs_render = 1;
+}
+
+static void handle_usb_key(Ui *u, KeyEvent *ev)
+{
+    if (u->usb_stage == USB_STAGE_PARTITION) {
+        if (ev->type == KE_ESC) {
+            close_modal(u);
+            toast(u, COL_GREEN, "已取消 USB 导入 / USB import cancelled");
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'r' || ev->ch == 'R')) {
+            usb_rescan(u);
+            return;
+        }
+        if (ev->type == KE_UP && u->usb_vol_count > 0) {
+            u->usb_vol_sel = (u->usb_vol_sel + u->usb_vol_count - 1) %
+                             u->usb_vol_count;
+            list_scroll_fix(u->usb_vol_sel, u->usb_vol_count, USB_PART_ROWS,
+                            &u->usb_vol_scroll);
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN && u->usb_vol_count > 0) {
+            u->usb_vol_sel = (u->usb_vol_sel + 1) % u->usb_vol_count;
+            list_scroll_fix(u->usb_vol_sel, u->usb_vol_count, USB_PART_ROWS,
+                            &u->usb_vol_scroll);
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_ENTER && u->usb_vol_count > 0) {
+            usb_mount_selected(u);
+        }
+        return;
+    }
+    if (u->usb_stage == USB_STAGE_BROWSE) {
+        if (ev->type == KE_ESC) {
+            if (u->usb_cwd[0]) {
+                usb_go_parent(u);
+            } else {
+                usb_release(u);
+                u->usb_stage = USB_STAGE_PARTITION;
+                usb_rescan(u);
+                toast(u, COL_GREEN,
+                      "USB 已只读卸载，可以安全拔出 / USB safely unmounted");
+            }
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'u' || ev->ch == 'U')) {
+            usb_release(u);
+            u->usb_stage = USB_STAGE_PARTITION;
+            usb_rescan(u);
+            toast(u, COL_GREEN,
+                  "USB 已只读卸载，可以安全拔出 / USB safely unmounted");
+            return;
+        }
+        if (ev->type == KE_BACKSPACE) {
+            usb_go_parent(u);
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'r' || ev->ch == 'R')) {
+            usb_load_dir(u);
+            return;
+        }
+        if (ev->type == KE_UP && u->usb_entry_count > 0) {
+            u->usb_entry_sel = (u->usb_entry_sel + u->usb_entry_count - 1) %
+                               u->usb_entry_count;
+            list_scroll_fix(u->usb_entry_sel, u->usb_entry_count, USB_LIST_ROWS,
+                            &u->usb_entry_scroll);
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN && u->usb_entry_count > 0) {
+            u->usb_entry_sel = (u->usb_entry_sel + 1) % u->usb_entry_count;
+            list_scroll_fix(u->usb_entry_sel, u->usb_entry_count, USB_LIST_ROWS,
+                            &u->usb_entry_scroll);
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_ENTER) {
+            usb_enter_entry(u);
+        }
+        return;
+    }
+    if (u->usb_stage == USB_STAGE_CONFIRM) {
+        if (ev->type == KE_ENTER ||
+            (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            usb_import_confirm(u);
+            return;
+        }
+        if (ev->type == KE_ESC ||
+            (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            usb_back_to_browse(u);
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'u' || ev->ch == 'U')) {
+            usb_release(u);
+            u->usb_stage = USB_STAGE_PARTITION;
+            usb_rescan(u);
+            toast(u, COL_GREEN,
+                  "USB 已只读卸载，可以安全拔出 / USB safely unmounted");
+        }
+        return;
+    }
+}
+
 static void handle_modal_key(Ui *u, KeyEvent *ev)
 {
     if (u->editing) {
         handle_edit_key(u, ev);
+        return;
+    }
+    if (u->modal == MODAL_USB) {
+        handle_usb_key(u, ev);
         return;
     }
     if (u->modal == MODAL_MESSAGE) {
@@ -3586,6 +4547,14 @@ static void handle_modal_key(Ui *u, KeyEvent *ev)
     if (u->modal == MODAL_LOGO) {
         if (ev->type == KE_ESC) {
             close_modal(u);
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'u' || ev->ch == 'U')) {
+            usb_begin_import(u);
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'd' || ev->ch == 'D')) {
+            restore_mode_logo_default(u);
             return;
         }
         if (ev->type == KE_UP) {
@@ -4276,6 +5245,11 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
             storage_log(cfg, "管理员关机确认超时，操作自动取消");
             toast(u, COL_AMBER, "关机确认超时，已取消 / Power-off timed out");
         }
+        if (u->screen == SCR_ADMIN && u->modal == MODAL_USB &&
+            u->usb_stage == USB_STAGE_PARTITION && u->usb_vol_count == 0 &&
+            u->now_ms >= u->usb_next_scan) {
+            usb_rescan(u);
+        }
         if ((int)(u->now_ms / 250) != (int)(u->start_ms / 250)) {
             /* ensure clock/cursor refresh */
         }
@@ -4307,6 +5281,7 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
         }
     }
 
+    usb_release(u);
     storage_log(cfg, "界面退出%s%s%s", u->reboot ? "（重启）" : "",
                 u->poweroff ? "（关机）" : "",
                 u->install ? "（进入安装程序）" : "");

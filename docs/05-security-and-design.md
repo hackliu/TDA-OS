@@ -98,15 +98,29 @@
   三种显示模式的文字长度、自定义布局元素数量和 1920×1080 边界；
 - 模式单独损坏时只回退该模式的默认文字/LOGO/布局，不影响其他模式；
 - 所有管理操作（登录、失败、锁定、保存、密码修改、模式切换、LOGO、文字、
-  布局、导入导出、显示设置、重启）写入 `/data/tda/admin.log`。
+  布局、导入导出、USB 导入、显示设置、重启）写入 `/data/tda/admin.log`；
+- 从 USB 导入 LOGO 时：
+  - 仅在密码保护的管理界面内操作；
+  - USB 以 `MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME`
+    挂载，并通过 `statvfs` 确认 `ST_RDONLY`，不向 U 盘写入；
+  - 目录和文件逐级使用 `openat(..., O_NOFOLLOW)`，拒绝符号链接、特殊文件、
+    `..` 和绝对路径，避免路径遍历和逃逸；
+  - 只接受普通文件，校验扩展名与文件签名一致，限制 10 MB、4096×4096 和
+    1600 万像素，防止损坏文件和解压炸弹；
+  - 图像统一重新编码为标准 PNG，不接受 USB 上的原始文件直接作为运行资源；
+  - 采用临时文件、fsync、回读解码校验和原子替换；旧自定义 LOGO 备份为
+    `mode-<模式>.bak`，失败时回滚；
+  - 配置只保存本机 `/tda/mode-<模式>.png` 文件名，不保存 USB 路径或临时挂载点；
+  - 解码使用 stb_image 与 libpng，构建时应随发行版更新安全补丁。
 
 ## 6. 运行环境与资源
 
 - 交付版 `DEV=0`：不输出串口日志、不包含探测代码；`DEV=1` 仅用于开发调试，
   会向 `ttyS0` 输出内核与界面日志，**不得用于交付**；
 - 静态链接（glibc、FreeType、libpng、zlib、brotli），不依赖外部库；
-- 只加载启动与安装枚举所需的模块：
-  `usbhid hid_generic usb-storage uas nls_utf8 nls_iso8859_1 ahci ata_piix`、
+- 只加载启动、安装枚举和 USB LOGO 导入所需的模块：
+  `usbhid hid_generic usb-storage uas vfat fat msdos exfat ntfs3 ntfs
+  nls_utf8 nls_iso8859_1 nls_cp437 nls_ascii ahci ata_piix`、
   `nvme nvme-core vmd mmc_block sdhci sdhci_pci`、`virtio_blk virtio_scsi
   virtio_pci`、`vmw_pvscsi mptspi mptsas mpt3sas megaraid_sas hpsa aacraid
   sym53c8xx isci pm80xx mvsas`；
@@ -125,6 +139,7 @@
 | 用户按快捷键尝试进入系统 | 仅有密码保护的管理界面 | 修改默认密码，使用强密码 |
 | 用户按 `F8`/`F6` 关机或重启 | 30 秒倒计时二次确认，取消/超时不执行；确认后先保存配置 | 与物理电源键能力相当，不构成额外数据风险 |
 | 物理接触者修改 U 盘上的配置 | FAT32 无权限保护，配置可被读取/替换 | 机箱锁、BIOS 密码、受控介质 |
+| 恶意图片/解压炸弹/符号链接 | 只读挂载、`O_NOFOLLOW`、签名与大小/像素校验、重新编码 PNG | 及时更新 stb_image/libpng；不接受不可信 U 盘 |
 | 物理接触者用其他启动介质启动 | 固件层面无法阻止 | 设置 BIOS 启动密码/顺序、禁用外部启动、Secure Boot + 自签名 |
 | 物理接触者读取设备信息 | 信息本就公开展示 | 备注中不要填写敏感信息 |
 | 离线爆破密码哈希 | PBKDF2 120000 次，盐随机 | 使用长且复杂的密码 |

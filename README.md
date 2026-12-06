@@ -106,6 +106,10 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 | 用户自定义模式 | 10 个内置示例布局元素 | 增删元素、显示/隐藏、位置、尺寸、字号、对齐、颜色、行距、换行、中英文文本、预览、导入/导出 |
 
 - 三种模式分别保存自己的 LOGO、文字、字段标签和布局；切换立即刷新，重启后保持；
+- 三种模式的 LOGO 均可从 USB 存储设备导入：支持 FAT12/16/32、exFAT、NTFS、
+  多分区 U 盘；USB 以只读方式挂载，支持 PNG/JPG/JPEG/ICO/BMP，导入前校验
+  扩展名与内容、文件大小、像素尺寸并显示预览；导入文件转换为标准 PNG 后写入
+  `TDA-DATA`，采用临时文件、回读校验、原子替换并备份旧 LOGO；
 - 模式切换需要二次确认并显示影响说明；
 - 合规声明模式默认仅显示：
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
@@ -210,7 +214,7 @@ Linux 内核（vmlinuz，initramfs）
 | PID 1 | 静态 C | 负责挂载、模块加载、UI/安装器生命周期、重启 |
 | UI | 静态 C + 帧缓冲 | 无 X/Wayland、无 GTK/Qt、无浏览器 |
 | 字体 | FreeType + Noto Sans CJK 子集 | 中英文混排；内置拼音输入 |
-| 图片 | stb_image + PNG | 三个内置 LOGO 与自定义 PNG/JPG/BMP |
+| 图片 | stb_image + libpng | PNG/JPEG/ICO/BMP 解码、EXIF 方向、PNG 编码 |
 | 持久化 | FAT32，卷标 `TDA-DATA` | 配置、密码哈希、日志、LOGO |
 | 安装器 | 静态 C | sysfs 磁盘枚举、GPT、FAT32、GRUB core、ESP 写入 |
 | 构建 | Make + shell + Python | ISO 混合引导、initramfs、模块收集、资产生成 |
@@ -246,7 +250,8 @@ Linux 内核（vmlinuz，initramfs）
 │   ├── storage.c/.h            # TDA-DATA 查找/挂载、日志、原子写
 │   ├── gfx.c/.h                # 帧缓冲、缩放、Alpha 混合
 │   ├── font.c/.h               # FreeType、字体子集、排版
-│   ├── image.c/.h              # stb_image RGBA 加载
+│   ├── image.c/.h              # PNG/JPEG/ICO/BMP 解码、EXIF、PNG 编码
+│   ├── usb.c/.h                # USB 分区枚举、只读挂载、安全文件浏览
 │   ├── input.c/.h              # 键盘/PS2/USB HID
 │   ├── ime.c/.h                # 拼音输入
 │   ├── ui.c/.h                 # 警示页、登录、管理界面
@@ -276,6 +281,7 @@ Linux 内核（vmlinuz，initramfs）
 │   ├── 04-bios-uefi-verification.md
 │   ├── 05-security-and-design.md
 │   ├── 06-install-to-disk.md
+│   ├── 07-display-modes.md
 │   └── images/                 # README 截图
 └── third_party/                # stb_image、拼音数据、字体许可证
 ```
@@ -328,7 +334,8 @@ make iso KVER=7.0.0-44-generic
 
 ### 6.3 说明
 
-- 构建脚本会收集 `usbhid hid_generic usb-storage uas ahci ata_piix nvme vmd
+- 构建脚本会收集 `usbhid hid_generic usb-storage uas vfat fat msdos exfat
+  ntfs3 ntfs nls_utf8 nls_iso8859-1 nls_cp437 nls_ascii ahci ata_piix nvme vmd
   mmc_block sdhci sdhci_pci virtio_blk virtio_scsi virtio_pci vmw_pvscsi
   mptspi mptsas mpt3sas mpt2sas megaraid_sas hpsa aacraid sym53c8xx isci
   pm80xx mvsas` 及其依赖模块；
@@ -350,8 +357,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.2.0-x86_64.iso
-sha256sum -c dist/tda-os-1.2.0-x86_64.iso.sha256
+ls -lh dist/tda-os-1.3.0-x86_64.iso
+sha256sum -c dist/tda-os-1.3.0-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -417,7 +424,7 @@ Rufus 写入本镜像时会使用 **DD 映像模式（DD Image mode）**，逐�
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘；
 2. `设备 / Device` 选择目标 U 盘（**整盘数据会被清除**）；
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.2.0-x86_64.iso`；
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.3.0-x86_64.iso`；
 4. Rufus 识别为 ISOHybrid 后会自动使用 **DD 映像模式**。若界面仍显示
    `ISO 映像模式 / ISO Image mode`，请手动改为 **DD 映像模式**；
 5. `分区类型 / Partition scheme` 与 `目标系统 / Target system` 在 DD 模式下
@@ -544,18 +551,54 @@ DD 写入后 U 盘剩余空间不会自动创建持久化分区。推荐在 Linu
 
 ### 11.2 管理界面替换
 
-1. 登录 → `Tab` 到“显示模式” → 选择“本模式 LOGO” → `Enter`；
-2. 选择 `Logo.png`、`GB.png`、`Login.png`，或 `/tda/logo/` 中的自定义图片；
-3. `↑↓` 预览，`Enter` 应用，`Esc` 取消；
-4. 选择结果只影响当前显示模式，写入 `config.ini`，重启后保持；
-5. 三种模式可分别选择不同 LOGO；登录页始终固定 `Login.png`。
+#### 从 USB 导入（推荐，三种模式通用）
+
+1. 登录 → `Tab` 到“显示模式” → `↓` 到“本模式 LOGO” → `Enter`；
+2. 在选择器中按 `U` 打开“从 USB 导入 LOGO”；
+3. 插入 U 盘，选择 USB 分区（支持多分区），`Enter` 以**只读**方式挂载；
+4. 浏览目录，选择 PNG/JPG/JPEG/ICO/BMP 文件；列表只显示支持的图像类型，
+   支持中文和英文文件名；
+5. 系统校验扩展名与实际内容、文件大小（≤ 10 MB）、像素尺寸（≤ 4096×4096）
+   并显示预览；PNG/ICO 透明区域以棋盘格展示；JPEG 按原图不透明背景显示；
+6. `Enter`/`Y` 确认替换，`Esc`/`N` 返回，`U` 安全卸载；
+7. 导入成功后当前模式立即刷新，其他模式不受影响；USB 已只读卸载，可以安全拔出；
+8. 按 `D` 可将当前模式 LOGO 恢复为默认内置 LOGO。
+
+导入流程：
+
+- 文件先复制到 `TDA-DATA` 的临时文件，回读解码校验后原子替换；
+- 旧自定义 LOGO 备份为 `/tda/mode-<模式>.bak`，失败时自动回滚；
+- 统一转换为标准 PNG 保存为 `/tda/mode-<模式>.png`，配置只记录本机文件名，
+  不保存 USB 路径、外链或临时挂载路径；
+- 存储空间不足、写入失败、配置保存失败或 USB 被拔出时保留原 LOGO，并在界面
+  和 `admin.log` 中给出原因；
+- 操作日志记录时间、模式、分区/文件系统、文件名、类型、尺寸和成功/失败结果。
+
+USB 与安全约束：
+
+- 支持 FAT12/16/32、exFAT、NTFS；内核模块随镜像提供；
+- USB 以 `MS_RDONLY`、`nosuid`、`nodev`、`noexec` 挂载，不向 U 盘写入数据；
+- 仅接受普通文件，拒绝符号链接、特殊文件和路径遍历；
+- 未检测到 `TDA-DATA` 持久化分区时拒绝导入，避免重启后丢失；
+- 插入/拔出 U 盘后在分区列表自动重新扫描，也可按 `R` 手动刷新；
+- 导入前请确认 USB 设备，导入完成后按 `U` 或 `Esc` 安全卸载再拔出。
+
+#### 内置或本机图片
+
+1. 选择 `Logo.png`、`GB.png`、`Login.png`，或 `/tda/logo/` 中的自定义图片；
+2. `↑↓` 预览，`Enter` 应用，`Esc` 取消；
+3. 选择结果只影响当前显示模式，写入 `config.ini`，重启后保持；
+4. 登录页始终固定 `Login.png`。
 
 自定义图片要求：
 
-- PNG（推荐，支持透明）/ JPEG / BMP；
-- ≤ 4 MB，解码后最大边长 ≤ 4096；
+- PNG（推荐，支持透明）/ JPEG / ICO / BMP；
+- ≤ 4 MB（`/tda/logo/` 候选）或 ≤ 10 MB（USB 导入），解码后最大边长 ≤ 4096；
 - 建议长边 1024–2048、透明背景、四周留白；
 - 放入 `TDA-DATA:/tda/logo/` 后重新打开选择器。
+
+> JPG/JPEG 无透明通道，按原图背景显示；需要透明背景请使用 PNG。JPEG 的
+> EXIF 方向会在导入时应用；ICO 会自动选择适合显示的多尺寸图层。
 
 ### 11.3 构建时替换
 
@@ -582,7 +625,8 @@ make clean && make iso DEV=0
 | `/data/tda/config.ini` | 设备信息、安全策略、密码哈希、三种显示模式的 LOGO/文字/布局 |
 | `/data/tda/admin.log` | 操作日志（超过 512 KB 轮转为 `admin.log.1`） |
 | `/data/tda/logo/` | 自定义 LOGO 候选目录 |
-| `/data/tda/mode-*.png` | 各模式复制的自定义 LOGO |
+| `/data/tda/mode-*.png` | 各模式导入/选择的 LOGO（统一标准 PNG） |
+| `/data/tda/mode-*.bak` | 通过 USB 导入前备份的上一份自定义 LOGO |
 | `/data/tda/custom-layout.ini` | 自定义布局导入/导出文件（按 E/I 生成/读取） |
 | `/data/tda/install.log` | 最近一次硬盘安装日志 |
 
@@ -612,7 +656,12 @@ make clean && make iso DEV=0
 - 安装到 PVSCSI / SATA 虚拟磁盘，移除 ISO 后从硬盘启动；
 - BIOS + PVSCSI、UEFI + SATA 启动通过；
 - 硬盘安装后配置/LOGO 选择持久化；
-- 1920×1080 与 1280×1023 分辨率下界面完整。
+- 1920×1080 与 1280×1023 分辨率下界面完整；
+- USB LOGO 导入：FAT32、exFAT、NTFS、多分区 U 盘识别与只读挂载；
+  中文/英文文件名、PNG/JPG/ICO 预览与导入；
+- 损坏文件、超过 10 MB 文件、扩展名与内容不一致均被拒绝，原配置不变；
+- 导入后移除 USB 并重启，LOGO 保持；三种模式导入互不影响；
+- 旧 LOGO 自动备份、恢复默认 LOGO 和操作日志记录正常。
 
 ### 13.2 真实 VMware 说明
 
@@ -639,19 +688,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.2.0-x86_64.iso`
-  - `tda-os-1.2.0-x86_64.iso.sha256`
+  - `tda-os-1.3.0-x86_64.iso`
+  - `tda-os-1.3.0-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.2.0-x86_64.iso.sha256
+sha256sum -c tda-os-1.3.0-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.2.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.3.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -723,8 +772,10 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/custom-layout.ini`、`tda/l
 可以。v1.2.0 起，管理员可在“显示模式”页分别修改三种模式的 LOGO、标题、
 声明、字段标签、快捷键提示、系统名称、空值占位和底部说明；用户自定义模式还
 提供可视化布局编辑器，可增删元素并设置位置、尺寸、字号、对齐、颜色、行距、
-换行和中英文文本。修改需要先通过密码登录，并立即写入 `TDA-DATA:/tda/config.ini`。
-“关于”页的只读佐证信息仍编译在镜像中，不提供修改入口。
+换行和中英文文本。三种模式的 LOGO 还可从 USB 导入（PNG/JPG/ICO，支持
+FAT32/exFAT/NTFS）。修改需要先通过密码登录，并立即写入
+`TDA-DATA:/tda/config.ini`。“关于”页的只读佐证信息仍编译在镜像中，
+不提供修改入口。
 
 ### Q11：警示页的关机/重启快捷键是什么？如何取消？
 
@@ -761,7 +812,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 ## 16. 验收测试清单
 
-当前 v1.2.0 已完成（QEMU）：
+当前 v1.3.0 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
@@ -780,6 +831,12 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 - [x] 自定义布局可导出、恢复默认并重新导入；
 - [x] 配置异常/LOGO 损坏回退到对应模式默认值；
 - [x] 登录页固定 `Login.png`；
+- [x] 三种模式均可从 USB 导入 LOGO，互不影响，写入 `TDA-DATA` 后重启保持；
+- [x] FAT32、exFAT、NTFS 与多分区 U 盘识别、分区选择、只读挂载和安全卸载；
+- [x] PNG（透明）、JPG/JPEG（EXIF 方向）、ICO（多尺寸选层）及中英文文件名；
+- [x] 损坏文件、超过 10 MB、扩展名/内容不一致明确提示且不破坏原 LOGO；
+- [x] 导入采用临时文件、回读校验、原子替换，旧 LOGO 备份为 `mode-*.bak`；
+- [x] 恢复默认 LOGO 正常，导入/恢复结果写入 `admin.log`；
 - [x] `F2` + `cesi@1234` 进入管理界面；
 - [x] Caps Lock 开启时输入大写、关闭时小写，登录密码按大小写校验；
 - [x] Shift 临时反向大小写；登录页/密码修改框显示 Caps Lock 状态；
@@ -815,6 +872,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.3.0 | 2026-12-06 | 三种显示模式的 LOGO 支持从 USB 导入：FAT12/16/32、exFAT、NTFS、多分区、只读挂载、热插拔刷新；PNG/JPG/ICO/BMP 校验与预览、中文文件名、EXIF 方向、ICO 多尺寸；临时文件+回读校验+原子替换、旧 LOGO 备份、失败回滚、恢复默认和操作日志 |
 | v1.2.0 | 2026-12-06 | 新增三种显示模式（本机禁用/合规声明/用户自定义）；按模式配置 LOGO、文字、字段标签和显示开关；自定义可视化布局编辑器、实时预览、导入导出、恢复默认；合规风险提示和一键恢复声明 |
 | v1.1.2 | 2026-12-06 | GB 声明模式明确只显示 GB LOGO、声明和右下角快捷键提示；隐藏系统名称、设备信息和其他文字；快捷键仍全局生效 |
 | v1.1.1 | 2026-12-06 | ISO 改为 Rufus DD 兼容布局；U 盘在 BIOS/Legacy 与 UEFI 下均可启动；`deploy-usb.sh` 自动选择最新 ISO |
