@@ -6,21 +6,24 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `/data/tda/config.ini` | 全部配置（设备信息、显示开关、安全策略、密码哈希） |
+| `/data/tda/config.ini` | 全部配置（设备信息、安全策略、密码哈希、三种显示模式） |
 | `/data/tda/admin.log` | 操作日志（超过 512 KB 轮转为 `admin.log.1`） |
-| `/data/tda/logo.png` | 当前生效的自定义警示 LOGO |
 | `/data/tda/logo/` | 自定义 LOGO 候选目录；管理界面从此处选择 |
-| `/data/tda/install.log` | 最近一次“安装到硬盘”的详细日志（安装时复制到目标盘） |
+| `/data/tda/mode-disabled.*` | 本机禁用模式复制的自定义 LOGO |
+| `/data/tda/mode-compliance.*` | 合规声明模式复制的自定义 LOGO |
+| `/data/tda/mode-custom.*` | 用户自定义模式复制的自定义 LOGO |
+| `/data/tda/custom-layout.ini` | 自定义布局导入/导出文件 |
+| `/data/tda/install.log` | 最近一次“安装到硬盘”的详细日志 |
 
 未检测到 `TDA-DATA` 时使用内存目录 `/run/tda/`，内容在重启/断电后丢失，
-警示页会显示红色提示。
+警示页会显示黄色持久化提示。
 
 > FAT32 卷标必须**完全等于** `TDA-DATA`（大写，连字符）。分区可位于启动 U
 > 盘、内置硬盘或任意移动硬盘；系统启动时扫描所有块设备并挂载第一个匹配项。
 
 ## 2. config.ini 格式
 
-UTF-8、LF 换行、INI 风格。示例：
+UTF-8、LF 换行、INI 风格。示例（省略 `[layout]` 的部分元素）：
 
 ```ini
 # TDA disabled-device configuration
@@ -52,44 +55,149 @@ reboot_shortcut=F6
 timeout=120
 max_fails=5
 lock_seconds=60
-pw_salt=51f670b9038a8898f01d48ad6d1cbc14
-pw_hash=d12d56643e975d20716487f2a9ad9d41b9dd2a4b416de432fd29257b09084aa3
+pw_salt=...
+pw_hash=...
 pw_iter=120000
+
+[warning]
+mode=disabled
 
 [appearance]
 logo=
 logo_builtin=logo
+
+[mode_disabled]
+logo=
+logo_builtin=logo
+title_zh=本机已禁用
+title_en=This device is disabled
+footer_zh=如需恢复使用，请联系信息管理部门
+footer_en=Contact IT asset management to restore this device
+hint_zh=关机 %s / 重启 %s
+hint_en=Power off %s / Restart %s
+sysname=TDA-OS
+decl_zh=
+decl_en=
+empty_zh=未填写
+empty_en=Not provided
+show_title=1
+show_subtitle=1
+show_footer=1
+show_hint=1
+show_sysname=1
+label_dept_zh=部门
+label_dept_en=Department
+...
+
+[mode_compliance]
+logo=
+logo_builtin=gb
+decl_zh=该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。
+...
+show_hint=1
+...
+
+[mode_custom]
+logo=
+logo_builtin=logo
+...
+show_hint=1
+...
+
+[layout]
+count=10
+elem.0.type=logo
+elem.0.show=1
+elem.0.x=780
+elem.0.y=30
+elem.0.w=360
+elem.0.h=230
+elem.0.px=32
+elem.0.align=center
+elem.0.color=fff2f5fa
+elem.0.gap=120
+elem.0.wrap=0
+elem.0.zh=
+elem.0.en=
+...
 ```
 
-字段说明：
+### 2.1 通用字段
 
 | 键 | 含义 | 约束 |
 | --- | --- | --- |
 | `[device] dept/owner/asset_no/model/classification` | 五个必填设备信息 | UTF-8，≤ 64 字符 |
 | `[device] serial` | 设备序列号（可选） | ≤ 64 字符 |
 | `[device] note` | 备注（可选） | ≤ 512 字符 |
-| `[display] *` | 对应字段是否显示，`1`/`0` | 与 `[device]` 同名 |
+| `[display] *` | 本机禁用模式字段是否显示，`1`/`0` | 与 `[device]` 同名 |
 | `[security] shortcut` | 管理快捷键 | `F1`–`F12` |
 | `[security] poweroff_shortcut` | 警示页关机快捷键 | `F1`–`F12`，默认 `F8` |
 | `[security] reboot_shortcut` | 警示页重启快捷键 | `F1`–`F12`，默认 `F6` |
-| `[security] timeout` | 自动锁定秒数 | 30–1800 |
+| `[security] timeout` | 自动锁定秒数 | 30–3600 |
 | `[security] max_fails` | 登录失败次数上限 | 3–10 |
 | `[security] lock_seconds` | 失败锁定时长（秒） | 10–600 |
 | `[security] pw_salt/pw_hash/pw_iter` | PBKDF2 参数 | **不要手工修改** |
-| `[appearance] logo` | 自定义警示 LOGO 文件名；空表示使用内置 LOGO | 通常为 `logo.png` |
-| `[appearance] logo_builtin` | 内置警示 LOGO：`logo`=`Logo.png`，`gb`=`GB.png`（合规声明模式），`login`=`Login.png` | 仅在内置 LOGO 时生效 |
 
-注意事项：
+### 2.2 显示模式字段
 
-- `shortcut`、`poweroff_shortcut`、`reboot_shortcut` 三个键必须互不相同；
-  从 v1.0.0 升级的旧配置缺少后两项时会自动使用 `F8` / `F6`，若与管理快捷键
-  冲突则自动顺延到下一个空闲的 F 键；
-- 警示页关机/重启均需 30 秒倒计时二次确认，确认后关机前会保存管理界面配置；
+| 键 | 含义 |
+| --- | --- |
+| `[warning] mode` | `disabled` / `compliance` / `custom`，默认 `disabled` |
+| `[appearance] logo` / `logo_builtin` | 旧版兼容别名，映射到本机禁用模式；新配置请使用 `[mode_disabled]` |
+| `[mode_disabled]` | 本机禁用模式全部文字、LOGO、字段标签和显示开关 |
+| `[mode_compliance]` | 合规声明模式全部文字、LOGO、字段标签和显示开关 |
+| `[mode_custom]` | 用户自定义模式文字、LOGO、字段标签和显示开关 |
+| `[layout]` | 用户自定义模式的元素布局 |
+
+每个 `[mode_*]` 支持：
+
+| 键 | 说明 |
+| --- | --- |
+| `logo` | 数据目录中的自定义 LOGO 文件名；空表示使用内置 LOGO |
+| `logo_builtin` | `logo` / `gb` / `login`，仅在 `logo` 为空时使用 |
+| `title_zh` / `title_en` | 警示标题（本机禁用模式显示） |
+| `decl_zh` / `decl_en` | 声明文案（合规声明模式和自定义声明元素使用） |
+| `footer_zh` / `footer_en` | 底部说明（本机禁用模式） |
+| `hint_zh` / `hint_en` | 快捷键提示模板，`%s` 依次替换为关机/重启快捷键 |
+| `sysname` | 系统名称 |
+| `empty_zh` / `empty_en` | 空字段占位 |
+| `show_title` / `show_subtitle` / `show_footer` / `show_hint` / `show_sysname` | 本机禁用模式元素显示开关 |
+| `label_<字段>_zh` / `label_<字段>_en` | 七个字段的中英文标签 |
+
+`label_<字段>` 的字段名为 `dept`、`owner`、`asset_no`、`model`、
+`classification`、`serial`、`note`。
+
+### 2.3 自定义布局字段
+
+| 键 | 说明 |
+| --- | --- |
+| `[layout] count` | 元素数量，0–16 |
+| `elem.N.type` | `logo` / `title` / `text` / `declaration` / `field` / `shortcut` / `sysname` |
+| `elem.N.field` | 字段元素的字段名；非字段元素忽略 |
+| `elem.N.show` | 是否显示，`1`/`0` |
+| `elem.N.x` / `y` | 左上角位置，0–1919 / 0–1079 |
+| `elem.N.w` / `h` | 元素框宽高，最小 50×30，不超出 1920×1080 |
+| `elem.N.px` | 字号，8–160 |
+| `elem.N.align` | `left` / `center` / `right` |
+| `elem.N.color` | ARGB 或 RRGGBB 十六进制，如 `fff2f5fa` / `f2f5fa` |
+| `elem.N.gap` | 行距百分比，80–250 |
+| `elem.N.wrap` | 是否自动换行，`1`/`0` |
+| `elem.N.zh` / `en` | 元素的中英文文本；`title`/`declaration` 为空时回退到本模式默认文字 |
+
+文本中的字面 `\n` 表示显式换行。位置、尺寸在加载和编辑时自动限制在
+1920×1080 设计区域内。
+
+### 2.4 保存与回退
+
+- 保存流程：写临时文件 → fsync → 原子重命名 → 目录 fsync → sync → 回读校验；
+- 回读内容与写入不一致视为保存失败，界面保留“未保存”状态并提示；
+- 整个 `config.ini` 解析失败时重命名为 `config.ini.bad` 并恢复默认配置；
+- 单个模式缺少文字或标签时，加载时只回填该模式的默认值，不影响其他模式；
+- 自定义 LOGO 缺失/损坏时回退到该模式默认内置 LOGO；
+- 旧版 `[appearance] logo` / `logo_builtin=gb` 自动迁移：`gb` 映射为合规声明
+  模式，自定义 LOGO 映射到本机禁用模式；
 - 推荐全部通过管理界面修改；手工编辑时保持 UTF-8 编码，不要添加 BOM；
-- 手工修改 `pw_*` 会使密码失效；修改密码请使用“安全设置 → 管理密码”；
-- 若文件损坏，系统会将其重命名为 `config.ini.bad` 并恢复默认配置（日志记录）；
-- 保存过程为“写临时文件 → fsync → 原子重命名 → 目录 fsync → sync”，
-  断电不会留下半写入的配置。
+- 手工修改 `pw_*` 会使密码失效；修改密码请使用“安全设置 → 管理密码”。
 
 ## 3. LOGO 资源与替换
 
@@ -99,9 +207,9 @@ logo_builtin=logo
 
 | 文件 | 用途 | 导出尺寸 | 构建时替换 |
 | --- | --- | --- | --- |
-| `Logo.png` | 警示页默认 LOGO；完整警示内容 | 1724×2048 RGBA | `assets/Logo.png`（矢量源 `assets/source/Logo.svg`） |
-| `GB.png` | GB 46864 检测声明专用 LOGO | 1997×2048 RGBA | `assets/GB.png`（高分辨率源 `assets/source/GB-master.png`） |
-| `Login.png` | 登录页固定 LOGO；也可作为警示页 LOGO | 2048×1689 RGBA | `assets/Login.png`（矢量源 `assets/source/Login.svg`） |
+| `Logo.png` | 本机禁用/自定义模式默认 LOGO | 1724×2048 RGBA | `assets/Logo.png`（矢量源 `assets/source/Logo.svg`） |
+| `GB.png` | 合规声明模式默认 LOGO | 1997×2048 RGBA | `assets/GB.png`（高分辨率源 `assets/source/GB-master.png`） |
+| `Login.png` | 登录页固定 LOGO；也可用于警示页 | 2048×1689 RGBA | `assets/Login.png`（矢量源 `assets/source/Login.svg`） |
 
 三张导出图统一为 sRGB、8 位 RGBA、透明背景、2048 像素长边、四周 4% 透明安全边距。
 三张图长边一致但保留各自构图比例，页面只做等比缩放，不裁切、不拉伸。
@@ -112,84 +220,65 @@ logo_builtin=logo
 
 显示规则：
 
-- `logo_builtin=logo`（默认）：警示页显示 `Logo.png` 和完整警示内容，包括
-  “本机已禁用 / This device is disabled”、部门、责任人、固定资产编号、设备型号、
-  序列号、设备密级、备注（受“显示与LOGO”字段开关控制）、底部提示与持久化提示；
-- `logo_builtin=gb`：警示页进入**合规声明模式**，只显示 `GB.png`、其下方一行
-  `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
-  以及右下角 `关机 F8 / 重启 F6` 提示（随自定义快捷键变化）；不显示中英文
-  “本机已禁用”、任何设备归属字段、序列号、备注、底部说明、系统名称或状态
-  提示。管理快捷键与警示页关机/重启快捷键仍然全局有效，确认对话框只在用户
-  主动触发时临时出现；
-- 只有**内置** `GB.png`（`logo_builtin=gb` 且 `logo` 为空）触发声明模式；
-  `/tda/logo/` 中的自定义图片即使文件名为 `GB.png`，也按完整警示页显示；
-- `logo_builtin=login`：警示页使用 `Login.png` 作为 LOGO，并恢复完整警示内容；
-- 登录页**始终**使用 `Login.png`，与警示页选择无关；
-- 所有 LOGO 均保持原始宽高比，按目标区域最大宽高等比缩放，不拉伸、不变形：
-  完整警示页最大 280×220 设计像素；GB 声明模式最大 520×470；登录页最大 300×180；
-- 回退规则：选中的内置图缺失或解码失败时回到 `Logo.png` 完整警示模式；
-  `Logo.png` 也不可用时再回退到 `GB.png` / `Login.png` / 旧版 `/app/logo.png`；
-  登录页的 `Login.png` 不可用时回退到 `Logo.png`。
+- 各模式的 LOGO 独立保存；切换模式不会改变其他模式的 LOGO；
+- 本机禁用模式默认 `Logo.png`，显示完整警示内容；
+- 合规声明模式默认 `GB.png`，只显示 LOGO、声明和右下角快捷键提示；
+- 用户自定义模式默认 `Logo.png`，由布局元素决定显示位置和尺寸；
+- 登录页**始终**使用 `Login.png`，与警示页模式无关；
+- 所有 LOGO 保持原始宽高比，按目标区域最大宽高等比缩放，不拉伸、不变形；
+- 自定义 LOGO 缺失或解码失败时回退到该模式默认内置 LOGO；
+- 内置图也缺失时按 `Logo.png` → `GB.png` → `Login.png` 顺序回退。
 
 ### 3.2 通过管理界面选择（推荐）
 
-1. 按管理快捷键登录 → `Tab` 到“显示与LOGO”；
-2. `↓` 到“警示 LOGO”行，`Enter` 打开选择器；
+1. 按管理快捷键登录 → `Tab` 到“显示模式”；
+2. `↓` 到“本模式 LOGO”行，`Enter` 打开选择器；
 3. 选择：
-   - 第 1 项 `内置 Logo.png · 完整警示`：默认模式；
-   - 第 2 项 `内置 GB.png · 合规声明`：只显示 GB LOGO、检测声明和右下角快捷键提示；
-   - 第 3 项 `内置 Login.png · 完整警示`：警示页 LOGO 换成 `Login.png`；
-   - 第 4 项起：`TDA-DATA` 分区 `/tda/logo/` 中的 PNG/JPG/BMP 文件；即使文件名
-     为 `GB.png`，自定义图片也按完整警示页显示；
-4. `↑`/`↓` 在右侧实时预览选中项；当前生效项标有 `● 当前 / Active`；
-5. `Enter` 应用，`Esc` 取消；应用后立即释放并重载图片缓存，返回警示页马上生效；
-   选择结果写入 `config.ini`，重启、断电后保持。
+   - 第 1 项 `内置 Logo.png`；
+   - 第 2 项 `内置 GB.png`；
+   - 第 3 项 `内置 Login.png`；
+   - 第 4 项起：`TDA-DATA` 分区 `/tda/logo/` 中的 PNG/JPG/BMP 文件；
+4. `↑`/`↓` 在右侧实时预览选中项；当前内置项标有 `● 当前 / Active`；
+   自定义 LOGO 生效时选择器底部显示当前文件名；
+5. `Enter` 应用，`Esc` 取消；应用后立即释放并重载图片缓存；
+   选择结果只写入当前模式，重启、断电后保持。
 
-选择内置 LOGO 时写入 `logo_builtin=logo|gb|login` 并清空 `logo`。只有内置
-`GB.png`（`logo` 为空且 `logo_builtin=gb`）触发合规声明模式；选择自定义图片时
-将其复制为 `/tda/logo.png`，写入 `logo=logo.png`，自定义 LOGO 优先于内置项，
-并且始终使用完整警示页。
+选择自定义图片时，系统会校验图像格式，并复制为
+`/tda/mode-<模式>.<扩展名>`，配置只记录该文件名。原文件可继续保留在
+`/tda/logo/` 供其他模式选择。
 
 ### 3.3 自定义 LOGO 格式与尺寸
 
 - 支持 PNG（推荐，支持透明背景）、JPEG、BMP；
 - 单文件 ≤ 4 MB，解码后最大边长 ≤ 4096 像素；
 - 推荐导出规格：sRGB、8 位 RGBA、长边 1024–2048 像素、透明背景、四周留 4% 安全边距；
-- 建议使用透明背景、竖版或方形构图；警示页会把图片等比缩放到
-  最大 280×220 设计像素内，不拉伸、不裁切；
-- 自定义文件放入 `TDA-DATA:/tda/logo/` 后重新打开选择器即可看到；
-- 当前 `logo.png` 缺失或无法解码时，自动回退到内置 `Logo.png` 完整警示模式。
+- 竖版或方形构图更适合；页面按元素框或最大区域等比缩放，不拉伸、不裁切；
+- 自定义文件放入 `TDA-DATA:/tda/logo/` 后重新打开选择器即可看到。
 
 ### 3.4 离线直接替换
 
-在电脑上挂载 `TDA-DATA` 分区，把准备好的图片命名为 `logo.png` 放入
-`/tda/`（覆盖原文件），并在 `config.ini` 中设置：
+在电脑上挂载 `TDA-DATA` 分区，把图片放入 `/tda/logo/`，并在 `config.ini`
+对应模式中设置：
 
 ```ini
-[appearance]
-logo=logo.png
+[mode_disabled]
+logo=mode-disabled.png
 logo_builtin=logo
 ```
 
-若要恢复内置 GB 声明模式：
+若要恢复该模式默认内置 LOGO：
 
 ```ini
+logo=
+logo_builtin=logo
+```
+
+合规声明模式默认使用 GB：
+
+```ini
+[mode_compliance]
 logo=
 logo_builtin=gb
-```
-
-若要使用内置 `Login.png` 作为警示页 LOGO（登录页仍固定 `Login.png`）：
-
-```ini
-logo=
-logo_builtin=login
-```
-
-若要使内置默认 LOGO 生效：
-
-```ini
-logo=
-logo_builtin=logo
 ```
 
 ### 3.5 更换构建时的内置 LOGO
@@ -212,14 +301,10 @@ TDA_LOGO_TOOLS=/tmp/logo_tools python3 -I scripts/gen_logo_assets.py
 make clean && make iso DEV=0
 ```
 
-`scripts/gen_logo_assets.py` 会重新生成 `assets/source/*-master.png`
-（4096 像素工作母版）和 `assets/Logo.png`、`assets/GB.png`、`assets/Login.png`
-（2048 像素长边导出），并统一透明边距、Alpha 和颜色扩散。
-
 构建脚本将三个文件打包到 initramfs 的 `/app/`。默认设备信息、默认快捷键、
-超时等硬编码在 `src/config.c` 的 `config_defaults()` 中；修改后需重新构建
-ISO。注意：已经存在 `config.ini` 的设备不会使用新的默认值，需删除
-`config.ini` 或恢复出厂设置。
+默认模式文字和布局硬编码在 `src/config.c` 的 `config_defaults()` /
+`config_warnmode_defaults()` 中；修改后需重新构建 ISO。注意：已经存在
+`config.ini` 的设备不会使用新的默认值，需删除 `config.ini` 或恢复出厂设置。
 
 默认管理密码的盐与哈希由 `scripts/gen_defaults.py` 在构建时随机生成；
 如需修改默认密码，编辑该脚本中的 `DEFAULT_PASSWORD` 常量后重新构建。
@@ -229,31 +314,32 @@ ISO。注意：已经存在 `config.ini` 的设备不会使用新的默认值，
 **备份**（在电脑上挂载 TDA-DATA 分区）：
 
 ```bash
-cp -a /media/user/TDA-DATA/tda/config.ini    backup/
-cp -a /media/user/TDA-DATA/tda/logo.png      backup/
-cp -a /media/user/TDA-DATA/tda/logo/         backup/
-cp -a /media/user/TDA-DATA/tda/install.log   backup/ 2>/dev/null || true
+cp -a /media/user/TDA-DATA/tda/config.ini          backup/
+cp -a /media/user/TDA-DATA/tda/custom-layout.ini   backup/ 2>/dev/null || true
+cp -a /media/user/TDA-DATA/tda/logo/               backup/
+cp -a /media/user/TDA-DATA/tda/mode-*              backup/ 2>/dev/null || true
+cp -a /media/user/TDA-DATA/tda/install.log         backup/ 2>/dev/null || true
 ```
 
 **恢复**：将上述文件放回 `TDA-DATA` 分区 `/tda/` 对应位置，重启设备。
 
-**批量部署建议**：在实验室制作一台样机，配置好信息并保存；将
-`config.ini`、`logo.png` 复制到其他 U 盘的 `TDA-DATA/tda/` 目录，
-实现设备信息的批量预置（每台设备再单独修改资产编号/序列号）。
+**批量部署建议**：在实验室制作一台样机，配置好模式、文字和布局；将
+`config.ini`、`mode-*`、`logo/` 复制到其他 U 盘的 `TDA-DATA/tda/` 目录，
+实现显示模式的批量预置（每台设备再单独修改资产编号/序列号）。
 
 ## 5. 恢复出厂设置 / 忘记密码
 
 系统没有后门密码。忘记密码时：
 
 1. 在电脑上挂载 `TDA-DATA` 分区；
-2. 删除（或改名备份）`/tda/config.ini` 和 `/tda/logo.png`（如有）；
+2. 删除（或改名备份）`/tda/config.ini`、`/tda/custom-layout.ini` 和
+   `/tda/mode-*`（如有）；
 3. 重新启动设备。系统会写入默认配置，管理密码恢复为 `cesi@1234`，
-   警示 LOGO 恢复内置 `Logo.png`，登录页仍为 `Login.png`。
+   显示模式恢复默认“本机禁用模式”，登录页仍为 `Login.png`。
 
-注意：该操作会丢失全部设备信息、显示设置、安全策略、自定义 LOGO 和
-`logo_builtin` 选择。
-如只是需要重置密码，也应先备份 `config.ini`（其中设备信息仍可参考，
-但 `pw_*` 字段必须由系统重新生成）。
+注意：该操作会丢失全部设备信息、显示模式、文字、自定义 LOGO、布局、显示
+设置和安全策略。如只是需要重置密码，也应先备份 `config.ini`（其中设备信息
+仍可参考，但 `pw_*` 字段必须由系统重新生成）。
 
 ## 6. 持久化介质说明
 

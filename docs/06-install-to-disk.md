@@ -87,7 +87,7 @@ virtio-blk/scsi、VMware PVSCSI、MegaRAID、HP Smart Array 等驱动/内核模�
 在目标机上执行：
 
 1. 移除 ISO/U 盘，仅保留目标硬盘；
-2. BIOS 模式启动：应进入警示页，底部**无**“持久化存储未就绪”提示；
+2. BIOS 模式启动：应进入警示页，左上角**无**“持久化存储未就绪”提示；
 3. UEFI 模式启动：同上；
 4. 按管理快捷键登录，修改“部门”为可识别值，`Ctrl+S` 保存；
 5. 通过“关于 → 重启设备”重启，再次进入警示页，确认修改仍在；
@@ -104,7 +104,7 @@ virtio-blk/scsi、VMware PVSCSI、MegaRAID、HP Smart Array 等驱动/内核模�
 - 安装会重新创建 GPT 和全部分区，**原 `TDA-DATA` 中的设备信息、密码、
   日志和 LOGO 会全部丢失**；
 - 重装前如需保留配置：在电脑上挂载原 `TDA-DATA` 分区，备份
-  `/tda/config.ini`、`/tda/logo.png`、`/tda/logo/`，安装完成并首次启动后
+  `/tda/config.ini`、`/tda/custom-layout.ini`、`/tda/logo/`、`/tda/mode-*`，安装完成并首次启动后
   再复制回新数据分区。
 
 ### 6.2 升级（保留数据）

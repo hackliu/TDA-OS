@@ -25,7 +25,7 @@
 #include "util.h"
 
 #ifndef TDA_VERSION
-#define TDA_VERSION "1.1.2"
+#define TDA_VERSION "1.2.0"
 #endif
 #ifndef TDA_BUILD_DATE
 #define TDA_BUILD_DATE __DATE__
@@ -71,6 +71,7 @@ typedef enum {
 typedef enum {
     TAB_INFO = 0,
     TAB_SECURITY,
+    TAB_MODES,
     TAB_DISPLAY,
     TAB_LOGS,
     TAB_ABOUT,
@@ -87,10 +88,21 @@ typedef enum {
     MODAL_WARN_REBOOT,
     MODAL_PASSWORD,
     MODAL_LOGO,
+    MODAL_MODE,
+    MODAL_CONFIRM_MODE,
+    MODAL_CONFIRM_RESET_MODE,
+    MODAL_LABELS,
+    MODAL_TOGGLES,
+    MODAL_ELEM,
+    MODAL_COMPLIANCE_RISK,
     MODAL_EXIT_DIRTY
 } Modal;
 
 #define SEC_ROWS 7
+#define MODE_ROWS 17
+#define ELEM_ROWS 14
+#define LABEL_ROWS FLD_COUNT
+#define TOGGLE_ROWS 5
 #define ABOUT_ACTIONS 4
 #define WARN_CONFIRM_SECONDS 30
 
@@ -137,11 +149,25 @@ struct Ui {
     int edit_len;
     int edit_cursor;
     int edit_scroll;
+    char *edit_dst;
+    size_t edit_cap;
+    int edit_maxchars;
+    int edit_save_mode;
+    char edit_label[160];
     int dirty;
 
     int sec_sel;
     int disp_sel;
     int about_sel;
+    int mode_sel;
+    int mode_choice;
+    int pending_mode;
+    int pending_row;
+    int label_sel;
+    int toggle_sel;
+    int layout_edit;
+    int layout_sel;
+    int elem_row;
 
     int log_scroll;
     char **log_lines;
@@ -170,17 +196,18 @@ struct Ui {
     int has_gb;
     Image logo_login;
     int has_login;
-    Image logo_active;
-    int has_active;
+    Image mode_logo;
+    int has_mode_logo;
+    char mode_logo_loaded[128];
 
     int input_count;
 };
 
 static const char *const TAB_ZH[TAB_COUNT] = {
-    "设备信息", "安全设置", "显示与LOGO", "操作日志", "关于"
+    "设备信息", "安全设置", "显示模式", "字段显示", "操作日志", "关于"
 };
 static const char *const TAB_EN[TAB_COUNT] = {
-    "Device Info", "Security", "Display & Logo", "Logs", "About"
+    "Device Info", "Security", "Display modes", "Field visibility", "Logs", "About"
 };
 
 static int Sx(Ui *u, double v) { return u->ox + (int)lround(v * u->scale); }
@@ -240,14 +267,6 @@ static void txt_clip_px(Ui *u, int x, int baseline, int px, uint32_t col,
     }
 }
 
-static void txt_shadow(Ui *u, int cx, int baseline, int px, uint32_t col, const char *s)
-{
-    int w = tw(u, px, s);
-    int x = Sx(u, cx) - w / 2;
-    int b = Sy(u, baseline);
-    font_draw(&u->g, u->font, x + Ss(u, 2), b + Ss(u, 3), Ss(u, px), 0x99000000u, s);
-    font_draw(&u->g, u->font, x, b, Ss(u, px), col, s);
-}
 
 static void toast(Ui *u, uint32_t color, const char *fmt, ...)
 {
@@ -300,7 +319,7 @@ static void back_to_warning(Ui *u, const char *msg)
     u->needs_render = 1;
 }
 
-static void reload_active_logo(Ui *u);
+static void reload_mode_logo(Ui *u);
 
 static void reload_config(Ui *u)
 {
@@ -311,7 +330,7 @@ static void reload_config(Ui *u)
         config_defaults(u->cfg);
         config_set_datadir(u->cfg, dir, ram ? 0 : 1);
     }
-    reload_active_logo(u);
+    reload_mode_logo(u);
     u->dirty = 0;
 }
 
@@ -319,49 +338,69 @@ static void reload_config(Ui *u)
 /* Asset and data helpers                                             */
 /* ------------------------------------------------------------------ */
 
-static void reload_active_logo(Ui *u)
+static Image *builtin_logo_image(Ui *u, int idx)
 {
-    if (u->logo_active.rgba) {
-        image_free(&u->logo_active);
+    if (idx == 1 && u->has_gb) {
+        return &u->logo_gb;
     }
-    u->has_active = 0;
-    if (u->cfg->logo[0]) {
-        if (image_load(u->cfg->logo_path, &u->logo_active, 4096, 4 * 1024 * 1024) == 0) {
-            u->has_active = 1;
+    if (idx == 2 && u->has_login) {
+        return &u->logo_login;
+    }
+    if (u->has_default) {
+        return &u->logo_default;
+    }
+    if (u->has_gb) {
+        return &u->logo_gb;
+    }
+    if (u->has_login) {
+        return &u->logo_login;
+    }
+    return NULL;
+}
+
+static int mode_logo_path(const Config *cfg, int mode, char *out, size_t n)
+{
+    out[0] = '\0';
+    if (mode < 0 || mode >= WARN_MODE_COUNT) {
+        return 0;
+    }
+    const char *f = cfg->mode[mode].logo;
+    if (!f[0]) {
+        return 0;
+    }
+    snprintf(out, n, "%s/%s", cfg->data_dir, f);
+    return 1;
+}
+
+static void reload_mode_logo(Ui *u)
+{
+    if (u->has_mode_logo) {
+        image_free(&u->mode_logo);
+        u->has_mode_logo = 0;
+    }
+    u->mode_logo_loaded[0] = '\0';
+    char path[600];
+    if (mode_logo_path(u->cfg, u->cfg->warning_mode, path, sizeof(path))) {
+        if (image_load(path, &u->mode_logo, 4096, 8 * 1024 * 1024) == 0) {
+            u->has_mode_logo = 1;
+            snprintf(u->mode_logo_loaded, sizeof(u->mode_logo_loaded), "%s", path);
         }
     }
     u->needs_render = 1;
 }
 
-static int warning_uses_gb(Ui *u)
+static Image *mode_logo_image(Ui *u, int mode)
 {
-    /* Selecting the built-in GB.png is the one and only trigger for the
-       compliance-declaration layout.  Custom images in /tda/logo/ always use
-       the full warning layout, even when a file happens to be named GB.png. */
-    return !u->cfg->logo[0] && u->cfg->logo_builtin == 1 && u->has_gb;
-}
-
-static Image *warning_logo_image(Ui *u)
-{
-    if (u->cfg->logo[0]) {
-        /* A configured custom logo wins; if it cannot be decoded, fall back
-           to the default full warning mode instead of a stale built-in. */
-        if (u->has_active) {
-            return &u->logo_active;
+    const WarnMode *m = &u->cfg->mode[mode];
+    if (m->logo[0]) {
+        if (mode == u->cfg->warning_mode && u->has_mode_logo) {
+            return &u->mode_logo;
         }
-        return u->has_default ? &u->logo_default
-                              : (u->has_gb ? &u->logo_gb
-                                           : (u->has_login ? &u->logo_login : NULL));
+        /* A missing or corrupt custom image falls back to the default
+           built-in logo of that mode, not to another mode's page. */
+        return builtin_logo_image(u, mode == WARN_MODE_COMPLIANCE ? 1 : 0);
     }
-    if (u->cfg->logo_builtin == 1 && u->has_gb) {
-        return &u->logo_gb;
-    }
-    if (u->cfg->logo_builtin == 2 && u->has_login) {
-        return &u->logo_login;
-    }
-    return u->has_default ? &u->logo_default
-                          : (u->has_gb ? &u->logo_gb
-                                       : (u->has_login ? &u->logo_login : NULL));
+    return builtin_logo_image(u, m->logo_builtin);
 }
 
 static int logo_files_scan(Ui *u)
@@ -474,16 +513,21 @@ static int is_ascii_printable(uint32_t ch)
 /* Edit buffer                                                        */
 /* ------------------------------------------------------------------ */
 
+static int save_mode_change(Ui *u, const char *what);
+
 static void edit_insert_raw(Ui *u, const char *text, int bytes)
 {
     int add_chars = (int)utf8_strlen(text);
     int cur_chars = (int)utf8_strlen(u->edit ? u->edit : "");
-    int maxlen = config_field_maxlen(u->sel);
+    int maxlen = u->edit_maxchars > 0 ? u->edit_maxchars
+                                      : config_field_maxlen(u->sel);
     if (cur_chars + add_chars > maxlen) {
         toast(u, COL_AMBER, "已达到长度上限 %d 字符 / Length limit reached", maxlen);
         return;
     }
-    if (u->edit_len + bytes > 4000) {
+    int cap = u->edit_cap ? (int)u->edit_cap : 4000;
+    if (u->edit_len + bytes >= cap) {
+        toast(u, COL_AMBER, "已达到长度上限 / Length limit reached");
         return;
     }
     memmove(u->edit + u->edit_cursor + bytes, u->edit + u->edit_cursor,
@@ -527,24 +571,120 @@ static int next_cp_end(const char *s, int len, int pos)
     return pos;
 }
 
+static char *edit_buffer_new(const char *src)
+{
+    char *buf = xcalloc(1, 4096);
+    if (src) {
+        size_t n = strlen(src);
+        if (n > 4095) {
+            n = 4095;
+        }
+        memcpy(buf, src, n);
+        buf[n] = '\0';
+    }
+    return buf;
+}
+
 static void start_edit(Ui *u)
 {
     if (u->tab != TAB_INFO || u->sel < 0 || u->sel >= FLD_COUNT) {
         return;
     }
     free(u->edit);
-    u->edit = xstrdup(u->cfg->field[u->sel] ? u->cfg->field[u->sel] : "");
+    u->edit = edit_buffer_new(u->cfg->field[u->sel] ? u->cfg->field[u->sel] : "");
     u->edit_len = (int)strlen(u->edit);
     u->edit_cursor = u->edit_len;
     u->edit_scroll = 0;
+    u->edit_dst = NULL;
+    u->edit_cap = 0;
+    u->edit_maxchars = 0;
+    u->edit_save_mode = 0;
+    u->edit_label[0] = '\0';
     u->editing = 1;
     u->needs_render = 1;
 }
 
+static void start_text_edit(Ui *u, char *dst, size_t cap, int maxchars,
+                            const char *label)
+{
+    if (!dst || cap < 2) {
+        return;
+    }
+    free(u->edit);
+    u->edit = edit_buffer_new(dst);
+    u->edit_len = (int)strlen(u->edit);
+    u->edit_cursor = u->edit_len;
+    u->edit_scroll = 0;
+    u->edit_dst = dst;
+    u->edit_cap = cap;
+    u->edit_maxchars = maxchars;
+    u->edit_save_mode = 1;
+    snprintf(u->edit_label, sizeof(u->edit_label), "%s", label ? label : "");
+    u->editing = 1;
+    u->needs_render = 1;
+    ime_reset_composition(&u->ime);
+}
+
 static int edit_changed_value(Ui *u)
 {
-    const char *old = u->cfg->field[u->sel] ? u->cfg->field[u->sel] : "";
+    const char *old = u->edit_dst ? u->edit_dst
+                                 : (u->cfg->field[u->sel] ? u->cfg->field[u->sel] : "");
     return strcmp(old, u->edit ? u->edit : "") != 0;
+}
+
+static int text_is_blank(const char *s)
+{
+    uint32_t cp;
+    if (!s) {
+        return 1;
+    }
+    while (*s) {
+        int n = utf8_decode(s, &cp);
+        if (n <= 0) {
+            return 0;
+        }
+        if (cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n' && cp != 0x3000) {
+            return 0;
+        }
+        s += n;
+    }
+    return 1;
+}
+
+static int edit_target_required(Ui *u, const char *dst)
+{
+    for (int m = 0; m < WARN_MODE_COUNT; m++) {
+        WarnMode *wm = &u->cfg->mode[m];
+        if (dst == wm->title_zh && m == WARN_MODE_DISABLED) {
+            return 1;
+        }
+        if (dst == wm->decl_zh && m == WARN_MODE_COMPLIANCE) {
+            return 1;
+        }
+        if (dst == wm->hint_zh) {
+            return 1;
+        }
+        for (int f = 0; f < FLD_COUNT; f++) {
+            if (dst == wm->label_zh[f] || dst == wm->label_en[f]) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void clear_edit_state(Ui *u)
+{
+    u->editing = 0;
+    free(u->edit);
+    u->edit = NULL;
+    u->edit_len = u->edit_cursor = u->edit_scroll = 0;
+    u->edit_dst = NULL;
+    u->edit_cap = 0;
+    u->edit_maxchars = 0;
+    u->edit_save_mode = 0;
+    ime_reset_composition(&u->ime);
+    u->needs_render = 1;
 }
 
 static void commit_edit(Ui *u)
@@ -552,27 +692,39 @@ static void commit_edit(Ui *u)
     if (!u->editing) {
         return;
     }
-    if (edit_changed_value(u)) {
+    int changed = edit_changed_value(u);
+    char what[240];
+    snprintf(what, sizeof(what), "修改%s%s", u->edit_label[0] ? u->edit_label : "显示模式文字",
+             u->edit_save_mode ? "" : "");
+    int mode_edit = u->edit_save_mode;
+    if (u->edit_dst) {
+        if (changed && edit_target_required(u, u->edit_dst) &&
+            text_is_blank(u->edit)) {
+            toast(u, COL_AMBER, "此项为必填，不能为空 / This field is required");
+            u->needs_render = 1;
+            return;
+        }
+        if (changed) {
+            size_t n = strlen(u->edit ? u->edit : "");
+            if (n < u->edit_cap) {
+                memcpy(u->edit_dst, u->edit ? u->edit : "", n + 1);
+                u->dirty = 1;
+            }
+        }
+    } else if (changed) {
         free(u->cfg->field[u->sel]);
         u->cfg->field[u->sel] = xstrdup(u->edit ? u->edit : "");
         u->dirty = 1;
     }
-    u->editing = 0;
-    free(u->edit);
-    u->edit = NULL;
-    u->edit_len = u->edit_cursor = u->edit_scroll = 0;
-    ime_reset_composition(&u->ime);
-    u->needs_render = 1;
+    clear_edit_state(u);
+    if (mode_edit && changed) {
+        save_mode_change(u, what);
+    }
 }
 
 static void cancel_edit(Ui *u)
 {
-    u->editing = 0;
-    free(u->edit);
-    u->edit = NULL;
-    u->edit_len = u->edit_cursor = u->edit_scroll = 0;
-    ime_reset_composition(&u->ime);
-    u->needs_render = 1;
+    clear_edit_state(u);
 }
 
 /* ------------------------------------------------------------------ */
@@ -762,6 +914,20 @@ static void security_changed(Ui *u, const char *what)
     }
 }
 
+static int save_mode_change(Ui *u, const char *what)
+{
+    if (config_save(u->cfg) == 0) {
+        u->dirty = 0;
+        storage_log(u->cfg, "%s", what);
+        toast(u, COL_GREEN, "显示模式设置已保存 / Display mode saved");
+        return 0;
+    }
+    u->dirty = 1;
+    storage_log(u->cfg, "保存显示模式设置失败: %s", what);
+    toast(u, COL_ACCENT, "保存失败，请检查持久化存储 / Save failed");
+    return -1;
+}
+
 /* ------------------------------------------------------------------ */
 /* Password flows                                                     */
 /* ------------------------------------------------------------------ */
@@ -842,28 +1008,43 @@ static void submit_password_change(Ui *u)
 /* Warning screen                                                     */
 /* ------------------------------------------------------------------ */
 
-static void draw_field_block(Ui *u, int x, int y, int w, int fld, int value_px,
-                             int max_lines)
+static void decode_breaks(const char *src, char *dst, size_t cap)
 {
-    char label[128];
-    snprintf(label, sizeof(label), "%s / %s",
-             config_field_label_zh(fld), config_field_label_en(fld));
-    txt(u, x, y, 21, COL_MUTED, label);
-    const char *v = u->cfg->field[fld];
-    int baseline = y + 44;
-    if (!v || !*v) {
-        txt(u, x, baseline, value_px - 4, COL_DIM, "未填写 / Not provided");
-        return;
+    size_t j = 0;
+    const char *p = src ? src : "";
+    while (*p && j + 1 < cap) {
+        if (p[0] == '\\' && p[1] == 'n') {
+            dst[j++] = '\n';
+            p += 2;
+            continue;
+        }
+        dst[j++] = *p++;
     }
-    char **lines = NULL;
-    int n = font_wrap(u->font, v, Ss(u, value_px), Ss(u, w), &lines,
-                      max_lines, "…");
-    int step = (int)(value_px * 1.22);
-    for (int i = 0; i < n; i++) {
-        txt(u, x, baseline + i * step, value_px, COL_TEXT, lines[i]);
-        free(lines[i]);
+    dst[j] = '\0';
+}
+
+static void format_shortcut_hint(const char *tmpl, const char *poweroff,
+                                 const char *reboot, char *out, size_t n)
+{
+    const char *t = tmpl ? tmpl : "";
+    size_t j = 0;
+    int used = 0;
+    while (*t && j + 1 < n) {
+        if (t[0] == '%' && t[1] == 's' && used < 2) {
+            const char *v = used == 0 ? poweroff : reboot;
+            used++;
+            size_t l = strlen(v);
+            if (j + l >= n) {
+                break;
+            }
+            memcpy(out + j, v, l);
+            j += l;
+            t += 2;
+            continue;
+        }
+        out[j++] = *t++;
     }
-    free(lines);
+    out[j] = '\0';
 }
 
 static void draw_logo_fit(Ui *u, Image *img, int cx, int top,
@@ -886,9 +1067,29 @@ static void draw_logo_fit(Ui *u, Image *img, int cx, int top,
     gfx_image_rgba(&u->g, x, y, w, h, img->rgba, img->w, img->h);
 }
 
-static void draw_warning_logo(Ui *u)
+static void draw_logo_box(Ui *u, Image *img, int x, int y, int w, int h, int align)
 {
-    draw_logo_fit(u, warning_logo_image(u), 960, 28, 280, 220);
+    if (!img || img->w <= 0 || img->h <= 0) {
+        return;
+    }
+    int boxw = Ss(u, w);
+    int boxh = Ss(u, h);
+    double k = (double)boxw / img->w;
+    double ky = (double)boxh / img->h;
+    if (ky < k) {
+        k = ky;
+    }
+    int dw = (int)lround(img->w * k);
+    int dh = (int)lround(img->h * k);
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    int dx = Sx(u, x);
+    if (align == WARN_ALIGN_CENTER) {
+        dx += (boxw - dw) / 2;
+    } else if (align == WARN_ALIGN_RIGHT) {
+        dx += boxw - dw;
+    }
+    gfx_image_rgba(&u->g, dx, Sy(u, y), dw, dh, img->rgba, img->w, img->h);
 }
 
 static void draw_login_logo(Ui *u)
@@ -898,53 +1099,280 @@ static void draw_login_logo(Ui *u)
     draw_logo_fit(u, img, 960, 74, 300, 180);
 }
 
-static void draw_gb_declaration(Ui *u)
+static void draw_line_text(Ui *u, int x, int y, int w, int px, int align,
+                           unsigned color, const char *text)
 {
-    if (!warning_uses_gb(u)) {
+    if (!text || !*text) {
         return;
     }
-    static const char *const decl =
-        "该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。";
+    char decoded[1024];
+    decode_breaks(text, decoded, sizeof(decoded));
     char **lines = NULL;
-    int n = font_wrap(u->font, decl, Ss(u, 28), Ss(u, 1500), &lines, 2, "…");
-    int step = (int)(28 * 1.55);
+    int n = font_wrap(u->font, decoded, Ss(u, px), Ss(u, w), &lines, 1, "…");
+    if (n <= 0) {
+        free(lines);
+        return;
+    }
+    int left = Sx(u, x);
+    int boxw = Ss(u, w);
+    int lw = font_text_width(u->font, lines[0], Ss(u, px));
+    if (align == WARN_ALIGN_CENTER) {
+        left += (boxw - lw) / 2;
+    } else if (align == WARN_ALIGN_RIGHT) {
+        left += boxw - lw;
+    }
+    font_draw(&u->g, u->font, left, Sy(u, y + px), Ss(u, px), color, lines[0]);
+    free(lines[0]);
+    free(lines);
+}
+
+static void draw_text_box(Ui *u, int x, int y, int w, int h, int px, int align,
+                          unsigned color, int gap, int wrap,
+                          const char *zh, const char *en);
+
+static int estimate_wrapped_lines(Ui *u, const char *text, int px, int w)
+{
+    int lines = 1;
+    int cur = 0;
+    int maxw = Ss(u, w);
+    uint32_t cp;
+    while (*text) {
+        int n = utf8_decode(text, &cp);
+        if (n <= 0) {
+            text++;
+            continue;
+        }
+        text += n;
+        if (cp == '\n') {
+            lines++;
+            cur = 0;
+            continue;
+        }
+        int cw = font_char_width(u->font, cp, Ss(u, px));
+        if (cur > 0 && cur + cw > maxw) {
+            lines++;
+            cur = 0;
+        }
+        cur += cw;
+    }
+    return lines;
+}
+
+static void draw_text_fit(Ui *u, int x, int y, int w, int h, int maxpx,
+                         int align, unsigned color, const char *text)
+{
+    char decoded[1024];
+    decode_breaks(text, decoded, sizeof(decoded));
+    int chosen = 48;
+    for (int px = maxpx; px >= 48; px -= 4) {
+        int step = px * 110 / 100;
+        if (step < px) {
+            step = px;
+        }
+        int lines = estimate_wrapped_lines(u, decoded, px, w);
+        if (lines * step <= h) {
+            chosen = px;
+            break;
+        }
+    }
+    draw_text_box(u, x, y, w, h, chosen, align, color, 110, 1, decoded, "");
+}
+
+static void draw_text_box(Ui *u, int x, int y, int w, int h, int px, int align,
+                          unsigned color, int gap, int wrap,
+                          const char *zh, const char *en)
+{
+    char z[1024], e[1024];
+    decode_breaks(zh, z, sizeof(z));
+    decode_breaks(en, e, sizeof(e));
+    int step = px * (gap > 0 ? gap : 120) / 100;
+    if (step < px) {
+        step = px;
+    }
+    int maxz = h / step;
+    if (maxz < 1) {
+        maxz = 1;
+    }
+    if (!wrap) {
+        maxz = 1;
+    }
+    int used = 0;
+    if (z[0]) {
+        char **lines = NULL;
+        int n = font_wrap(u->font, z, Ss(u, px), Ss(u, w), &lines, maxz, "…");
+        for (int i = 0; i < n; i++) {
+            draw_line_text(u, x, y + i * step, w, px, align, color, lines[i]);
+            free(lines[i]);
+        }
+        used = n;
+        free(lines);
+    }
+    if (e[0]) {
+        int epx = z[0] ? px * 62 / 100 : px;
+        if (epx < 9) {
+            epx = 9;
+        }
+        int estep = epx * (gap > 0 ? gap : 120) / 100;
+        if (estep < epx) {
+            estep = epx;
+        }
+        int rem = h - used * step;
+        int maxe = rem / estep;
+        if (maxe < 1) {
+            maxe = 1;
+        }
+        if (!wrap) {
+            maxe = 1;
+        }
+        char **lines = NULL;
+        int n = font_wrap(u->font, e, Ss(u, epx), Ss(u, w), &lines, maxe, "…");
+        for (int i = 0; i < n; i++) {
+            draw_line_text(u, x, y + used * step + i * estep, w, epx, align,
+                           color, lines[i]);
+            free(lines[i]);
+        }
+        free(lines);
+    }
+}
+
+static void join_bilingual(char *out, size_t n, const char *zh, const char *en)
+{
+    int hz = zh && *zh;
+    int he = en && *en;
+    if (hz && he) {
+        snprintf(out, n, "%s / %s", zh, en);
+    } else if (hz) {
+        snprintf(out, n, "%s", zh);
+    } else if (he) {
+        snprintf(out, n, "%s", en);
+    } else {
+        out[0] = '\0';
+    }
+}
+
+static void draw_field_block(Ui *u, WarnMode *m, int x, int y, int w, int fld,
+                             int value_px, int max_lines)
+{
+    char label[160];
+    join_bilingual(label, sizeof(label), m->label_zh[fld], m->label_en[fld]);
+    txt(u, x, y, 21, COL_MUTED, label);
+    const char *v = u->cfg->field[fld];
+    int baseline = y + 44;
+    if (!v || !*v) {
+        char empty[160];
+        join_bilingual(empty, sizeof(empty), m->empty_zh, m->empty_en);
+        txt(u, x, baseline, value_px - 4, COL_DIM, empty);
+        return;
+    }
+    char **lines = NULL;
+    int n = font_wrap(u->font, v, Ss(u, value_px), Ss(u, w), &lines,
+                      max_lines, "…");
+    int step = (int)(value_px * 1.22);
     for (int i = 0; i < n; i++) {
-        txt_center(u, 960, 784 + i * step, 28, COL_TEXT, lines[i]);
+        txt(u, x, baseline + i * step, value_px, COL_TEXT, lines[i]);
         free(lines[i]);
     }
     free(lines);
 }
 
-static void draw_warning_shortcut_hint(Ui *u, int y, int px)
+static void draw_custom_field(Ui *u, WarnMode *m, WarnElem *e)
 {
-    char hint[96];
-    snprintf(hint, sizeof(hint), "关机 %s / 重启 %s",
-             u->cfg->poweroff_shortcut, u->cfg->reboot_shortcut);
-    txt_right(u, 1866, y, px, COL_WHITE_DIM, hint);
+    int fld = e->fld;
+    if (fld < 0 || fld >= FLD_COUNT) {
+        fld = 0;
+    }
+    const char *lzh = e->zh[0] ? e->zh : m->label_zh[fld];
+    const char *len = e->en[0] ? e->en : m->label_en[fld];
+    int lpx = e->px * 55 / 100;
+    if (lpx < 9) {
+        lpx = 9;
+    }
+    char label[2048];
+    join_bilingual(label, sizeof(label), lzh, len);
+    draw_line_text(u, e->x, e->y, e->w, lpx, e->align, e->color, label);
+    int lstep = lpx * (e->gap > 0 ? e->gap : 120) / 100;
+    if (lstep < lpx) {
+        lstep = lpx;
+    }
+    const char *v = u->cfg->field[fld];
+    char empty[256];
+    const char *text = v;
+    unsigned color = e->color;
+    if (!v || !*v) {
+        join_bilingual(empty, sizeof(empty), m->empty_zh, m->empty_en);
+        text = empty;
+        color = COL_DIM;
+    }
+    draw_text_box(u, e->x, e->y + lstep, e->w,
+                  e->h - lstep > 20 ? e->h - lstep : 20,
+                  e->px, e->align, color, e->gap, e->wrap, text, "");
 }
 
-static void render_warning(Ui *u)
+static void draw_custom_element(Ui *u, WarnMode *m, WarnElem *e)
 {
-    gfx_gradient(&u->g, 0, 0, u->g.w, u->g.h, COL_BG_TOP, COL_BG_BOTTOM);
-
-    /* Compliance declaration mode: only GB.png, its declaration and the
-       bottom-right shortcut hint.  No warning title, no device fields, no
-       system name, no footer/status text.  The shortcuts themselves stay
-       globally active and still require the confirmation dialog. */
-    if (warning_uses_gb(u)) {
-        draw_logo_fit(u, &u->logo_gb, 960, 156, 520, 470);
-        draw_gb_declaration(u);
-        draw_warning_shortcut_hint(u, 1042, 21);
+    if (!e->show) {
         return;
     }
+    switch (e->type) {
+    case WARN_ELEM_LOGO:
+        draw_logo_box(u, mode_logo_image(u, WARN_MODE_CUSTOM), e->x, e->y,
+                      e->w, e->h, e->align);
+        break;
+    case WARN_ELEM_TITLE: {
+        const char *zh = e->zh[0] ? e->zh : m->title_zh;
+        const char *en = e->en[0] ? e->en : m->title_en;
+        draw_text_box(u, e->x, e->y, e->w, e->h, e->px, e->align, e->color,
+                      e->gap, e->wrap, zh, en);
+        break;
+    }
+    case WARN_ELEM_DECLARATION: {
+        const char *zh = e->zh[0] ? e->zh : m->decl_zh;
+        const char *en = e->en[0] ? e->en : m->decl_en;
+        draw_text_box(u, e->x, e->y, e->w, e->h, e->px, e->align, e->color,
+                      e->gap, e->wrap, zh, en);
+        break;
+    }
+    case WARN_ELEM_TEXT:
+        draw_text_box(u, e->x, e->y, e->w, e->h, e->px, e->align, e->color,
+                      e->gap, e->wrap, e->zh, e->en);
+        break;
+    case WARN_ELEM_FIELD:
+        draw_custom_field(u, m, e);
+        break;
+    case WARN_ELEM_SHORTCUT: {
+        char zh[256], en[256];
+        format_shortcut_hint(m->hint_zh, u->cfg->poweroff_shortcut,
+                             u->cfg->reboot_shortcut, zh, sizeof(zh));
+        format_shortcut_hint(m->hint_en, u->cfg->poweroff_shortcut,
+                             u->cfg->reboot_shortcut, en, sizeof(en));
+        draw_text_box(u, e->x, e->y, e->w, e->h, e->px, e->align, e->color,
+                      e->gap, e->wrap, zh, en);
+        break;
+    }
+    case WARN_ELEM_SYSNAME:
+        draw_text_box(u, e->x, e->y, e->w, e->h, e->px, e->align, e->color,
+                      e->gap, e->wrap, m->sysname, "");
+        break;
+    default:
+        break;
+    }
+}
 
+static void render_warning_disabled(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_DISABLED];
     gfx_fill(&u->g, 0, 0, u->g.w, Ss(u, 7), COL_ACCENT);
+    draw_logo_fit(u, mode_logo_image(u, WARN_MODE_DISABLED), 960, 28, 280, 220);
 
-    draw_warning_logo(u);
-
-    txt_shadow(u, 960, 374, 128, COL_TEXT, "本机已禁用");
-    gfx_fill(&u->g, Sx(u, 860), Sy(u, 404), Ss(u, 200), Ss(u, 5), COL_ACCENT);
-    txt_center(u, 960, 490, 54, COL_WHITE_DIM, "This device is disabled");
+    if (m->show_title && m->title_zh[0]) {
+        draw_text_fit(u, 300, 254, 1320, 146, 120, WARN_ALIGN_CENTER, COL_TEXT,
+                      m->title_zh);
+        gfx_fill(&u->g, Sx(u, 860), Sy(u, 404), Ss(u, 200), Ss(u, 5), COL_ACCENT);
+    }
+    if (m->show_subtitle && m->title_en[0]) {
+        draw_text_fit(u, 300, 436, 1320, 80, 54, WARN_ALIGN_CENTER, COL_WHITE_DIM,
+                      m->title_en);
+    }
 
     gfx_fill_round(&u->g, Sx(u, 210), Sy(u, 540), Ss(u, 1500), Ss(u, 450),
                    Ss(u, 26), COL_PANEL);
@@ -964,24 +1392,68 @@ static void render_warning(Ui *u)
         int x = col == 0 ? 266 : 1000;
         int y = 600 + row * 88;
         int fld = vis[k];
-        draw_field_block(u, x, y, 650, fld, fld == FLD_NOTE ? 28 : 33,
+        draw_field_block(u, m, x, y, 650, fld, fld == FLD_NOTE ? 28 : 33,
                          fld == FLD_NOTE ? 3 : 2);
     }
 
-    txt_center(u, 960, 1004, 22, COL_MUTED,
-               "如需恢复使用，请联系信息管理部门 · Contact IT asset management to restore this device");
-
-    if (!u->st->persistent) {
-        txt_center(u, 960, 1038, 17, COL_AMBER,
-                   "持久化存储未就绪：管理界面修改将在重启后丢失");
-        txt_center(u, 960, 1058, 15, COL_AMBER,
-                   "Persistence unavailable: changes will not survive reboot");
+    if (m->show_footer) {
+        draw_line_text(u, 300, 1000, 1320, 18, WARN_ALIGN_CENTER, COL_MUTED,
+                       m->footer_zh);
+        draw_line_text(u, 510, 1024, 900, 13, WARN_ALIGN_CENTER, COL_MUTED,
+                       m->footer_en);
     }
 
-    txt(u, 54, 1004, 17, COL_DIM, "受控设备 / MANAGED DEVICE");
+    if (!u->st->persistent) {
+        txt(u, 54, 34, 17, COL_AMBER,
+            "持久化存储未就绪：修改将在重启后丢失");
+        txt(u, 54, 54, 14, COL_AMBER,
+            "Persistence unavailable: changes will not survive reboot");
+    }
 
-    draw_warning_shortcut_hint(u, 1006, 18);
-    txt_right(u, 1866, 1050, 20, COL_TEXT, "TDA-OS");
+    if (m->show_hint) {
+        char hint[256];
+        format_shortcut_hint(m->hint_zh, u->cfg->poweroff_shortcut,
+                             u->cfg->reboot_shortcut, hint, sizeof(hint));
+        txt_right(u, 1866, 1018, 18, COL_WHITE_DIM, hint);
+    }
+    if (m->show_sysname) {
+        txt_right(u, 1866, 1052, 20, COL_TEXT, m->sysname);
+    }
+}
+
+static void render_warning_compliance(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_COMPLIANCE];
+    draw_logo_fit(u, mode_logo_image(u, WARN_MODE_COMPLIANCE), 960, 156, 520, 470);
+    draw_text_box(u, 300, 758, 1320, 130, 28, WARN_ALIGN_CENTER, COL_TEXT,
+                  155, 1, m->decl_zh, m->decl_en);
+    if (m->show_hint) {
+        char hint[256];
+        format_shortcut_hint(m->hint_zh, u->cfg->poweroff_shortcut,
+                             u->cfg->reboot_shortcut, hint, sizeof(hint));
+        draw_line_text(u, 1200, 1002, 666, 21, WARN_ALIGN_RIGHT,
+                       COL_WHITE_DIM, hint);
+    }
+}
+
+static void render_warning_custom(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+    for (int i = 0; i < m->elem_count; i++) {
+        draw_custom_element(u, m, &m->elems[i]);
+    }
+}
+
+static void render_warning(Ui *u)
+{
+    gfx_gradient(&u->g, 0, 0, u->g.w, u->g.h, COL_BG_TOP, COL_BG_BOTTOM);
+    if (u->cfg->warning_mode == WARN_MODE_COMPLIANCE) {
+        render_warning_compliance(u);
+    } else if (u->cfg->warning_mode == WARN_MODE_CUSTOM) {
+        render_warning_custom(u);
+    } else {
+        render_warning_disabled(u);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1443,16 +1915,23 @@ static void apply_display_toggle(Ui *u)
     }
 }
 
+static WarnMode *current_mode(Ui *u)
+{
+    int m = u->cfg->warning_mode;
+    if (m < 0 || m >= WARN_MODE_COUNT) {
+        m = WARN_MODE_DISABLED;
+    }
+    return &u->cfg->mode[m];
+}
+
 static int logo_item_is_active(Ui *u, int index)
 {
-    if (u->cfg->logo[0]) {
-        if (u->has_active && index >= 3 && index < u->logo_count) {
-            return strcmp(u->logo_names[index], u->cfg->logo) == 0;
-        }
-        /* A missing/corrupt custom image falls back to the default logo. */
-        return !u->has_active && index == 0;
+    WarnMode *m = current_mode(u);
+    if (m->logo[0]) {
+        /* A custom per-mode image is active; built-ins are only fallbacks. */
+        return 0;
     }
-    int active = u->cfg->logo_builtin;
+    int active = m->logo_builtin;
     if ((active == 1 && !u->has_gb) || (active == 2 && !u->has_login)) {
         active = 0;
     }
@@ -1462,46 +1941,43 @@ static int logo_item_is_active(Ui *u, int index)
 static void open_logo_picker(Ui *u)
 {
     logo_files_scan(u);
-    u->logo_sel = u->cfg->logo_builtin;
+    WarnMode *m = current_mode(u);
+    u->logo_sel = m->logo_builtin;
     if (u->logo_sel < 0 || u->logo_sel > 2) {
         u->logo_sel = 0;
     }
-    if (u->cfg->logo[0]) {
-        for (int i = 3; i < u->logo_count; i++) {
-            if (strcmp(u->logo_names[i], u->cfg->logo) == 0) {
-                u->logo_sel = i;
-            }
-        }
-    }
     load_logo_preview(u, u->logo_sel);
-    set_modal(u, MODAL_LOGO, "更换警示 LOGO / Replace warning logo",
+    char title[160];
+    snprintf(title, sizeof(title), "%s LOGO / %s logo",
+             config_warnmode_name_zh(u->cfg->warning_mode),
+             config_warnmode_name_en(u->cfg->warning_mode));
+    set_modal(u, MODAL_LOGO, title,
               "选择内置 Logo.png、GB.png、Login.png，也可使用 /tda/logo/ 目录中的图像。");
 }
 
 static void apply_logo_choice(Ui *u)
 {
+    WarnMode *m = current_mode(u);
+    int mode = u->cfg->warning_mode;
     if (u->logo_sel >= 0 && u->logo_sel <= 2) {
         static const char *const names[3] = { "Logo.png", "GB.png", "Login.png" };
-        u->cfg->logo[0] = '\0';
-        u->cfg->logo_builtin = u->logo_sel;
-        if (config_save(u->cfg) == 0) {
-            storage_log(u->cfg, "警示LOGO已切换为内置 %s", names[u->logo_sel]);
-            toast(u, COL_GREEN, "已使用 %s / Using %s",
-                  names[u->logo_sel], names[u->logo_sel]);
-        } else {
-            toast(u, COL_ACCENT, "保存失败 / Save failed");
-        }
-        reload_active_logo(u);
+        m->logo[0] = '\0';
+        m->logo_builtin = u->logo_sel;
+        char what[200];
+        snprintf(what, sizeof(what), "%s LOGO 切换为内置 %s",
+                 config_warnmode_name_zh(mode), names[u->logo_sel]);
+        save_mode_change(u, what);
+        reload_mode_logo(u);
         close_modal(u);
         return;
     }
     if (u->logo_sel >= u->logo_count || !u->logo_names[u->logo_sel][0]) {
         return;
     }
-    char path[600];
-    snprintf(path, sizeof(path), "%s/%s", u->cfg->logo_dir, u->logo_names[u->logo_sel]);
+    char src[600];
+    snprintf(src, sizeof(src), "%s/%s", u->cfg->logo_dir, u->logo_names[u->logo_sel]);
     size_t len = 0;
-    char *data = read_file(path, &len, 4 * 1024 * 1024);
+    char *data = read_file(src, &len, 4 * 1024 * 1024);
     if (!data || len == 0) {
         free(data);
         snprintf(u->modal_err, sizeof(u->modal_err),
@@ -1509,117 +1985,617 @@ static void apply_logo_choice(Ui *u)
         return;
     }
     Image probe;
-    if (image_load(path, &probe, 4096, 4 * 1024 * 1024) < 0) {
+    if (image_load(src, &probe, 4096, 4 * 1024 * 1024) < 0) {
         free(data);
         snprintf(u->modal_err, sizeof(u->modal_err),
                  "图像格式无效，请使用 PNG/JPG/BMP / Invalid image");
         return;
     }
     image_free(&probe);
-    if (write_file_atomic(u->cfg->logo_path, data, len) < 0) {
+    const char *dot = strrchr(u->logo_names[u->logo_sel], '.');
+    const char *ext = dot ? dot + 1 : "png";
+    if (strcasecmp(ext, "jpeg") == 0) {
+        ext = "jpg";
+    }
+    char file[64];
+    snprintf(file, sizeof(file), "mode-%s.%s", config_warnmode_slug(mode), ext);
+    char dst[600];
+    snprintf(dst, sizeof(dst), "%s/%s", u->cfg->data_dir, file);
+    if (write_file_atomic(dst, data, len) < 0) {
         free(data);
         snprintf(u->modal_err, sizeof(u->modal_err),
                  "写入LOGO失败，请检查存储 / Cannot write logo");
         return;
     }
     free(data);
-    snprintf(u->cfg->logo, sizeof(u->cfg->logo), "logo.png");
-    u->cfg->logo_builtin = 0;
-    if (config_save(u->cfg) == 0) {
-        storage_log(u->cfg, "警示LOGO已更换为 %s", u->logo_names[u->logo_sel]);
-        toast(u, COL_GREEN, "LOGO已更新 / Logo updated");
-    } else {
-        toast(u, COL_ACCENT, "LOGO已复制但配置保存失败 / Config save failed");
-    }
-    reload_active_logo(u);
+    snprintf(m->logo, sizeof(m->logo), "%s", file);
+    m->logo_builtin = 0;
+    char what[240];
+    snprintf(what, sizeof(what), "%s LOGO 更换为 %s",
+             config_warnmode_name_zh(mode), u->logo_names[u->logo_sel]);
+    save_mode_change(u, what);
+    reload_mode_logo(u);
     close_modal(u);
 }
 
 static void render_display_tab(Ui *u)
 {
-    draw_content_header(u, "显示与LOGO", "Display & logo", "字段显示设置立即保存 / Saved immediately");
-    int top = 246;
+    draw_content_header(u, "字段显示", "Field visibility",
+                        "仅本机禁用模式 / Disabled mode only");
+    int top = 250;
     for (int i = 0; i < FLD_COUNT; i++) {
-        int y = top + i * 66;
+        int y = top + i * 74;
         int selected = (u->disp_sel == i);
-        gfx_fill_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1000), Ss(u, 56),
-                       Ss(u, 8), selected ? COL_PANEL2 : 0xFF0A111Du);
+        gfx_fill_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1120), Ss(u, 62),
+                       Ss(u, 10), selected ? COL_PANEL2 : 0xFF0A111Du);
         if (selected) {
-            gfx_outline_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1000), Ss(u, 56),
-                              Ss(u, 8), Ss(u, 2), COL_BLUE);
+            gfx_outline_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1120), Ss(u, 62),
+                              Ss(u, 10), Ss(u, 2), COL_BLUE);
+            gfx_fill(&u->g, Sx(u, 392), Sy(u, y + 8), Ss(u, 4), Ss(u, 46), COL_BLUE);
         }
-        char label[128];
+        char label[180];
         snprintf(label, sizeof(label), "%s / %s",
-                 config_field_label_zh(i), config_field_label_en(i));
-        txt(u, 424, y + 36, 23, selected ? COL_TEXT : COL_WHITE_DIM, label);
-        txt_right(u, 1064, y + 36, 21,
+                 current_mode(u)->label_zh[i], current_mode(u)->label_en[i]);
+        txt(u, 424, y + 40, 24, selected ? COL_TEXT : COL_WHITE_DIM, label);
+        txt_right(u, 1468, y + 40, 21,
                   u->cfg->show[i] ? COL_GREEN : COL_DIM,
                   u->cfg->show[i] ? "● 显示 / Shown" : "○ 隐藏 / Hidden");
     }
 
-    int ly = 720;
-    int selected = (u->disp_sel == FLD_COUNT);
-    gfx_fill_round(&u->g, Sx(u, 392), Sy(u, ly), Ss(u, 1000), Ss(u, 74),
-                   Ss(u, 10), selected ? COL_PANEL2 : 0xFF0A111Du);
-    if (selected) {
-        gfx_outline_round(&u->g, Sx(u, 392), Sy(u, ly), Ss(u, 1000), Ss(u, 74),
-                          Ss(u, 10), Ss(u, 2), COL_BLUE);
-    }
-    txt(u, 424, ly + 32, 26, COL_TEXT, "警示 LOGO");
-    txt(u, 424, ly + 56, 15, COL_DIM, "Warning logo");
-    const char *logo_desc;
-    if (u->cfg->logo[0]) {
-        logo_desc = u->cfg->logo;
-    } else if (u->cfg->logo_builtin == 1) {
-        logo_desc = "内置 GB.png / Built-in GB.png";
-    } else if (u->cfg->logo_builtin == 2) {
-        logo_desc = "内置 Login.png / Built-in Login.png";
-    } else {
-        logo_desc = "内置 Logo.png / Built-in Logo.png";
-    }
-    txt_right(u, 1360, ly + 44, 22, COL_WHITE_DIM, logo_desc);
-    txt_right(u, 1360, ly + 68, 15, COL_DIM, "Enter 更换 / Change");
-
-    gfx_fill_round(&u->g, Sx(u, 1470), Sy(u, 214), Ss(u, 340), Ss(u, 340),
+    gfx_fill_round(&u->g, Sx(u, 1540), Sy(u, 250), Ss(u, 326), Ss(u, 360),
                    Ss(u, 16), 0xFF0A111Du);
-    gfx_outline_round(&u->g, Sx(u, 1470), Sy(u, 214), Ss(u, 340), Ss(u, 340),
-                      Ss(u, 16), Ss(u, 2), COL_BORDER);
-    Image *img = warning_logo_image(u);
-    if (img) {
-        int maxw = Ss(u, 280), maxh = Ss(u, 260);
-        double k = (double)maxw / img->w;
-        double ky = (double)maxh / img->h;
-        if (ky < k) k = ky;
-        int w = (int)lround(img->w * k);
-        int h = (int)lround(img->h * k);
-        gfx_image_rgba(&u->g, Sx(u, 1640) - w / 2, Sy(u, 384) - h / 2,
-                       w, h, img->rgba, img->w, img->h);
-    }
-    txt_center(u, 1640, 602, 18, COL_MUTED, "LOGO 预览 / Preview");
-    if (warning_uses_gb(u)) {
-        txt(u, 1470, 638, 16, COL_AMBER,
-            "警示页仅显示 GB.png、检测声明和快捷键提示");
-        txt(u, 1470, 659, 15, COL_DIM,
-            "Only the GB logo, declaration and shortcut hint are shown");
-    } else if (!u->cfg->logo[0] && u->cfg->logo_builtin == 2) {
-        txt(u, 1470, 638, 16, COL_MUTED,
-            "警示页完整显示，LOGO 使用 Login.png");
-        txt(u, 1470, 659, 15, COL_DIM,
-            "Full warning page; login page always uses Login.png");
-    } else {
-        txt(u, 1470, 638, 16, COL_MUTED,
-            "警示页完整显示；登录页固定 Login.png");
-        txt(u, 1470, 659, 15, COL_DIM,
-            "Full warning page; login page always uses Login.png");
-    }
-
-    txt(u, 1470, 690, 16, COL_MUTED, "Logo.png 1724×2048 · GB.png 1997×2048");
-    txt(u, 1470, 714, 16, COL_MUTED, "Login.png 2048×1689 · RGBA 透明背景");
-    txt(u, 1470, 740, 16, COL_MUTED, "自定义图像按最大宽高等比缩放。");
-    txt(u, 1470, 764, 16, COL_DIM, "PNG/JPG/BMP ≤4MB · /tda/logo/");
+    gfx_outline_round(&u->g, Sx(u, 1540), Sy(u, 250), Ss(u, 326), Ss(u, 360),
+                      Ss(u, 16), Ss(u, 1), COL_BORDER);
+    txt(u, 1568, 292, 20, COL_TEXT, "说明 / Notes");
+    txt(u, 1568, 330, 15, COL_WHITE_DIM, "仅影响本机禁用模式。");
+    txt(u, 1568, 354, 14, COL_DIM, "Disabled mode only.");
+    txt(u, 1568, 392, 15, COL_WHITE_DIM, "自定义模式由布局元素的");
+    txt(u, 1568, 414, 14, COL_DIM, "显示开关独立控制。");
+    txt(u, 1568, 444, 14, COL_DIM, "Custom mode is controlled");
+    txt(u, 1568, 464, 14, COL_DIM, "per layout element.");
+    txt(u, 1568, 506, 15, COL_WHITE_DIM, "合规声明模式不显示字段。");
+    txt(u, 1568, 528, 14, COL_DIM, "Compliance mode hides them.");
 
     draw_footer_hints(u,
-        "↑↓ 选择 · Space/Enter 切换显示 · Enter 更换LOGO · Tab 切换页面 · Esc 返回");
+        "↑↓ 选择 · Space/Enter 切换显示 · Tab 切换页面 · Esc 返回");
+}
+
+static void mode_row_label(int row, char *out, size_t n)
+{
+    static const char *const labels[MODE_ROWS] = {
+        "当前显示模式 / Mode",
+        "本模式 LOGO / Mode logo",
+        "警示标题（中文）/ Title ZH",
+        "警示标题（英文）/ Title EN",
+        "声明文案（中文）/ Declaration ZH",
+        "声明文案（英文）/ Declaration EN",
+        "快捷键提示（中文）/ Shortcut hint ZH",
+        "快捷键提示（英文）/ Shortcut hint EN",
+        "系统名称 / System name",
+        "底部说明（中文）/ Footer ZH",
+        "底部说明（英文）/ Footer EN",
+        "空值占位（中文）/ Empty value ZH",
+        "空值占位（英文）/ Empty value EN",
+        "字段标签 / Field labels",
+        "元素显示开关 / Visibility",
+        "自定义布局编辑器 / Layout editor",
+        "恢复本模式默认 / Restore defaults"
+    };
+    snprintf(out, n, "%s", (row >= 0 && row < MODE_ROWS) ? labels[row] : "");
+}
+
+static void mode_row_value(Ui *u, int row, char *out, size_t n)
+{
+    WarnMode *m = current_mode(u);
+    switch (row) {
+    case 0:
+        snprintf(out, n, "%s / %s", config_warnmode_name_zh(u->cfg->warning_mode),
+                 config_warnmode_name_en(u->cfg->warning_mode));
+        break;
+    case 1:
+        if (m->logo[0]) {
+            snprintf(out, n, "自定义 / Custom: %s", m->logo);
+        } else if (m->logo_builtin == 1) {
+            snprintf(out, n, "内置 GB.png");
+        } else if (m->logo_builtin == 2) {
+            snprintf(out, n, "内置 Login.png");
+        } else {
+            snprintf(out, n, "内置 Logo.png");
+        }
+        break;
+    case 2: snprintf(out, n, "%s", m->title_zh); break;
+    case 3: snprintf(out, n, "%s", m->title_en); break;
+    case 4: snprintf(out, n, "%s", m->decl_zh); break;
+    case 5: snprintf(out, n, "%s", m->decl_en); break;
+    case 6: snprintf(out, n, "%s", m->hint_zh); break;
+    case 7: snprintf(out, n, "%s", m->hint_en); break;
+    case 8: snprintf(out, n, "%s", m->sysname); break;
+    case 9: snprintf(out, n, "%s", m->footer_zh); break;
+    case 10: snprintf(out, n, "%s", m->footer_en); break;
+    case 11: snprintf(out, n, "%s", m->empty_zh); break;
+    case 12: snprintf(out, n, "%s", m->empty_en); break;
+    case 13: snprintf(out, n, "7 个字段标签 / 7 field labels"); break;
+    case 14:
+        snprintf(out, n, "标题 %s · 英文 %s · 底部 %s · 快捷键 %s · 系统名 %s",
+                 m->show_title ? "开" : "关", m->show_subtitle ? "开" : "关",
+                 m->show_footer ? "开" : "关", m->show_hint ? "开" : "关",
+                 m->show_sysname ? "开" : "关");
+        break;
+    case 15:
+        if (u->cfg->warning_mode == WARN_MODE_CUSTOM) {
+            snprintf(out, n, "%d 个元素 · Enter 打开 / %d elements",
+                     m->elem_count, m->elem_count);
+        } else {
+            snprintf(out, n, "仅用户自定义模式 / Custom mode only");
+        }
+        break;
+    default:
+        snprintf(out, n, "Enter 恢复 / Restore");
+        break;
+    }
+}
+
+static int mode_row_text(Ui *u, int row, char **dst, size_t *cap, int *maxchars,
+                         const char **label)
+{
+    WarnMode *m = current_mode(u);
+    switch (row) {
+    case 2:
+        *dst = m->title_zh; *cap = sizeof(m->title_zh); *maxchars = 50;
+        *label = "警示标题中文"; return 1;
+    case 3:
+        *dst = m->title_en; *cap = sizeof(m->title_en); *maxchars = 50;
+        *label = "警示标题英文"; return 1;
+    case 4:
+        *dst = m->decl_zh; *cap = sizeof(m->decl_zh); *maxchars = 160;
+        *label = "声明文案中文"; return 1;
+    case 5:
+        *dst = m->decl_en; *cap = sizeof(m->decl_en); *maxchars = 160;
+        *label = "声明文案英文"; return 1;
+    case 6:
+        *dst = m->hint_zh; *cap = sizeof(m->hint_zh); *maxchars = 40;
+        *label = "快捷键提示中文"; return 1;
+    case 7:
+        *dst = m->hint_en; *cap = sizeof(m->hint_en); *maxchars = 40;
+        *label = "快捷键提示英文"; return 1;
+    case 8:
+        *dst = m->sysname; *cap = sizeof(m->sysname); *maxchars = 20;
+        *label = "系统名称"; return 1;
+    case 9:
+        *dst = m->footer_zh; *cap = sizeof(m->footer_zh); *maxchars = 80;
+        *label = "底部说明中文"; return 1;
+    case 10:
+        *dst = m->footer_en; *cap = sizeof(m->footer_en); *maxchars = 80;
+        *label = "底部说明英文"; return 1;
+    case 11:
+        *dst = m->empty_zh; *cap = sizeof(m->empty_zh); *maxchars = 20;
+        *label = "空值占位中文"; return 1;
+    case 12:
+        *dst = m->empty_en; *cap = sizeof(m->empty_en); *maxchars = 20;
+        *label = "空值占位英文"; return 1;
+    default:
+        return 0;
+    }
+}
+
+static void begin_mode_row_edit(Ui *u, int row)
+{
+    char *dst = NULL;
+    size_t cap = 0;
+    int maxchars = 0;
+    const char *label = "";
+    if (mode_row_text(u, row, &dst, &cap, &maxchars, &label)) {
+        start_text_edit(u, dst, cap, maxchars, label);
+    }
+}
+
+static void request_mode_row_edit(Ui *u, int row)
+{
+    if (u->cfg->warning_mode == WARN_MODE_COMPLIANCE && (row == 4 || row == 5)) {
+        u->pending_row = row;
+        set_modal(u, MODAL_COMPLIANCE_RISK, "合规风险提示 / Compliance warning",
+                  "合规声明文案属于检测结论的一部分。修改后可能与检测报告不一致，"
+                  "并影响合规效力。请确认已获得授权并保留原始措辞。\n"
+                  "Editing the compliance declaration may make it inconsistent with "
+                  "the test report. Confirm that you are authorized to change it.");
+        return;
+    }
+    begin_mode_row_edit(u, row);
+}
+
+static void apply_mode_switch(Ui *u)
+{
+    int old = u->cfg->warning_mode;
+    int m = u->pending_mode;
+    if (m < 0 || m >= WARN_MODE_COUNT || m == old) {
+        close_modal(u);
+        return;
+    }
+    u->cfg->warning_mode = m;
+    if (config_save(u->cfg) == 0) {
+        u->dirty = 0;
+        char what[200];
+        snprintf(what, sizeof(what), "显示模式切换为 %s", config_warnmode_name_zh(m));
+        storage_log(u->cfg, "%s", what);
+        toast(u, COL_GREEN, "已切换为%s / Mode switched", config_warnmode_name_zh(m));
+        reload_mode_logo(u);
+    } else {
+        u->cfg->warning_mode = old;
+        u->dirty = 1;
+        storage_log(u->cfg, "显示模式切换保存失败，已回退");
+        toast(u, COL_ACCENT, "切换失败，已回退原模式 / Switch failed");
+    }
+    close_modal(u);
+}
+
+static void reset_current_mode(Ui *u)
+{
+    int m = u->cfg->warning_mode;
+    config_warnmode_defaults(&u->cfg->mode[m], m);
+    if (m == WARN_MODE_DISABLED) {
+        for (int i = 0; i < FLD_COUNT; i++) {
+            u->cfg->show[i] = 1;
+        }
+    }
+    char what[200];
+    snprintf(what, sizeof(what), "%s 已恢复默认配置", config_warnmode_name_zh(m));
+    save_mode_change(u, what);
+    reload_mode_logo(u);
+}
+
+static void mode_export_custom(Ui *u)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s/custom-layout.ini", u->cfg->data_dir);
+    if (config_export_custom(u->cfg, path) == 0) {
+        storage_log(u->cfg, "自定义布局已导出到 %s", path);
+        toast(u, u->cfg->ram_mode ? COL_AMBER : COL_GREEN,
+              "已导出到 %s%s", path,
+              u->cfg->ram_mode ? "（内存模式，重启丢失）" : "");
+    } else {
+        storage_log(u->cfg, "自定义布局导出失败: %s", path);
+        toast(u, COL_ACCENT, "导出失败 / Export failed");
+    }
+}
+
+static void mode_import_custom(Ui *u)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s/custom-layout.ini", u->cfg->data_dir);
+    if (config_import_custom(u->cfg, path) == 0) {
+        save_mode_change(u, "已导入自定义布局");
+        reload_mode_logo(u);
+        if (u->layout_sel >= u->cfg->mode[WARN_MODE_CUSTOM].elem_count) {
+            u->layout_sel = u->cfg->mode[WARN_MODE_CUSTOM].elem_count > 0
+                            ? u->cfg->mode[WARN_MODE_CUSTOM].elem_count - 1 : 0;
+        }
+        toast(u, COL_GREEN, "自定义布局已导入 / Layout imported");
+    } else {
+        storage_log(u->cfg, "自定义布局导入失败: %s", path);
+        toast(u, COL_ACCENT, "导入失败，请检查 %s / Import failed", path);
+    }
+}
+
+static void layout_add_element(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+    if (m->elem_count >= TDA_WARN_ELEM_MAX) {
+        toast(u, COL_AMBER, "元素数量已达上限 %d / Element limit reached",
+              TDA_WARN_ELEM_MAX);
+        return;
+    }
+    int y = 120;
+    for (int i = 0; i < m->elem_count; i++) {
+        int bottom = m->elems[i].y + m->elems[i].h;
+        if (bottom > y) {
+            y = bottom;
+        }
+    }
+    y += 20;
+    if (y > 960) {
+        y = 900;
+    }
+    WarnElem *e = &m->elems[m->elem_count++];
+    memset(e, 0, sizeof(*e));
+    e->type = WARN_ELEM_TEXT;
+    e->show = 1;
+    e->x = 300;
+    e->y = y;
+    e->w = 900;
+    e->h = 60;
+    e->px = 30;
+    e->align = WARN_ALIGN_LEFT;
+    e->color = COL_TEXT;
+    e->gap = 120;
+    e->wrap = 1;
+    snprintf(e->zh, sizeof(e->zh), "自定义文本");
+    snprintf(e->en, sizeof(e->en), "Custom text");
+    u->layout_sel = m->elem_count - 1;
+    save_mode_change(u, "自定义布局新增元素");
+}
+
+static void layout_delete_element(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+    if (u->layout_sel < 0 || u->layout_sel >= m->elem_count) {
+        return;
+    }
+    int idx = u->layout_sel;
+    for (int i = idx; i + 1 < m->elem_count; i++) {
+        m->elems[i] = m->elems[i + 1];
+    }
+    m->elem_count--;
+    if (u->layout_sel >= m->elem_count) {
+        u->layout_sel = m->elem_count > 0 ? m->elem_count - 1 : 0;
+    }
+    save_mode_change(u, "自定义布局删除元素");
+}
+
+static const unsigned ELEM_COLORS[] = {
+    0xFFF2F5FAu, 0xFF93A0B6u, 0xFFC9D2E2u, 0xFFE23B4Eu,
+    0xFFF0B429u, 0xFF35C08Au, 0xFF4C8DFFu, 0xFF101827u
+};
+#define ELEM_COLOR_COUNT ((int)(sizeof(ELEM_COLORS) / sizeof(ELEM_COLORS[0])))
+
+static void draw_logo_card(Ui *u, int x, int y, int w, int h, int mode)
+{
+    gfx_fill_round(&u->g, Sx(u, x), Sy(u, y), Ss(u, w), Ss(u, h),
+                   Ss(u, 14), 0xFF0A111Du);
+    gfx_outline_round(&u->g, Sx(u, x), Sy(u, y), Ss(u, w), Ss(u, h),
+                      Ss(u, 14), Ss(u, 1), COL_BORDER);
+    Image *img = mode_logo_image(u, mode);
+    if (!img) {
+        txt_center(u, x + w / 2, y + h / 2, 18, COL_DIM, "无 LOGO / No logo");
+        return;
+    }
+    int maxw = Ss(u, w - 30), maxh = Ss(u, h - 30);
+    double k = (double)maxw / img->w;
+    double ky = (double)maxh / img->h;
+    if (ky < k) {
+        k = ky;
+    }
+    int dw = (int)lround(img->w * k);
+    int dh = (int)lround(img->h * k);
+    gfx_image_rgba(&u->g, Sx(u, x + w / 2) - dw / 2, Sy(u, y + h / 2) - dh / 2,
+                   dw, dh, img->rgba, img->w, img->h);
+}
+
+static int layout_overlap_count(WarnMode *m)
+{
+    int count = 0;
+    for (int i = 0; i < m->elem_count; i++) {
+        WarnElem *a = &m->elems[i];
+        if (!a->show) {
+            continue;
+        }
+        for (int j = i + 1; j < m->elem_count; j++) {
+            WarnElem *b = &m->elems[j];
+            if (!b->show) {
+                continue;
+            }
+            if (a->x < b->x + b->w && b->x < a->x + a->w &&
+                a->y < b->y + b->h && b->y < a->y + a->h) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+static void draw_layout_preview(Ui *u, int panel_x, int panel_y, int panel_w,
+                                int panel_h, int highlight)
+{
+    int px = Sx(u, panel_x), py = Sy(u, panel_y);
+    int pw = Ss(u, panel_w), ph = Ss(u, panel_h);
+    gfx_fill_round(&u->g, px, py, pw, ph, Ss(u, 14), 0xFF0A111Du);
+    double k = (double)pw / 1920.0;
+    double ky = (double)ph / 1080.0;
+    if (ky < k) {
+        k = ky;
+    }
+    int cw = (int)lround(1920.0 * k);
+    int ch = (int)lround(1080.0 * k);
+    int cx = px + (pw - cw) / 2;
+    int cy = py + (ph - ch) / 2;
+    Ui pv = *u;
+    pv.scale = u->scale * k;
+    pv.ox = cx;
+    pv.oy = cy;
+    gfx_gradient(&u->g, cx, cy, cw, ch, COL_BG_TOP, COL_BG_BOTTOM);
+    WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+    for (int i = 0; i < m->elem_count; i++) {
+        draw_custom_element(&pv, m, &m->elems[i]);
+    }
+    if (highlight >= 0 && highlight < m->elem_count) {
+        WarnElem *e = &m->elems[highlight];
+        int rx = cx + (int)lround(e->x * pv.scale);
+        int ry = cy + (int)lround(e->y * pv.scale);
+        int rw = (int)lround(e->w * pv.scale);
+        int rh = (int)lround(e->h * pv.scale);
+        gfx_outline_round(&u->g, rx, ry, rw, rh, Ss(u, 4), Ss(u, 2), COL_ACCENT);
+    }
+    gfx_outline_round(&u->g, px, py, pw, ph, Ss(u, 14), Ss(u, 1), COL_BORDER);
+}
+
+static void render_layout_editor(Ui *u)
+{
+    WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+    draw_content_header(u, "自定义布局编辑器", "Custom layout editor",
+                        "实时预览 · 修改立即保存 / Live preview, saved immediately");
+    gfx_fill_round(&u->g, Sx(u, 392), Sy(u, 236), Ss(u, 560), Ss(u, 720),
+                   Ss(u, 14), 0xFF0A111Du);
+    gfx_outline_round(&u->g, Sx(u, 392), Sy(u, 236), Ss(u, 560), Ss(u, 720),
+                      Ss(u, 14), Ss(u, 1), COL_BORDER);
+    txt(u, 420, 272, 20, COL_TEXT, "元素列表 / Elements");
+    int visible = 12;
+    int start = u->layout_sel - visible + 1;
+    if (start < 0) {
+        start = 0;
+    }
+    if (start > m->elem_count - visible) {
+        start = m->elem_count - visible;
+    }
+    if (start < 0) {
+        start = 0;
+    }
+    if (m->elem_count == 0) {
+        txt(u, 420, 330, 18, COL_DIM, "无元素，按 N 添加 / No elements, press N");
+    }
+    for (int i = start; i < m->elem_count && i < start + visible; i++) {
+        WarnElem *e = &m->elems[i];
+        int y = 294 + (i - start) * 52;
+        int sel = (u->layout_sel == i);
+        if (sel) {
+            gfx_fill_round(&u->g, Sx(u, 412), Sy(u, y), Ss(u, 518), Ss(u, 44),
+                           Ss(u, 8), COL_PANEL2);
+            gfx_outline_round(&u->g, Sx(u, 412), Sy(u, y), Ss(u, 518), Ss(u, 44),
+                              Ss(u, 8), Ss(u, 2), COL_BLUE);
+        }
+        char line[160];
+        snprintf(line, sizeof(line), "%d. %s", i + 1, config_elem_type_name(e->type));
+        txt(u, 432, y + 29, 19, sel ? COL_TEXT : COL_WHITE_DIM, line);
+        if (e->type == WARN_ELEM_FIELD) {
+            txt(u, 690, y + 29, 14, COL_DIM, config_field_key(e->fld));
+        }
+        txt_right(u, 910, y + 29, 15, e->show ? COL_GREEN : COL_DIM,
+                  e->show ? "显示 / shown" : "隐藏 / hidden");
+    }
+
+    draw_layout_preview(u, 986, 236, 880, 495, u->layout_sel);
+    WarnElem *e = (u->layout_sel >= 0 && u->layout_sel < m->elem_count)
+                  ? &m->elems[u->layout_sel] : NULL;
+    int y = 766;
+    if (e) {
+        char color[16];
+        config_color_to_hex(e->color, color, sizeof(color));
+        char line[256];
+        snprintf(line, sizeof(line), "类型 %s · 字段 %s · 显示 %s · 对齐 %s",
+                 config_elem_type_name(e->type), config_field_key(e->fld),
+                 e->show ? "是" : "否",
+                 e->align == WARN_ALIGN_CENTER ? "居中" :
+                 (e->align == WARN_ALIGN_RIGHT ? "右" : "左"));
+        txt(u, 986, y, 18, COL_WHITE_DIM, line);
+        snprintf(line, sizeof(line), "位置 (%d,%d) · 尺寸 %d×%d · 字号 %d px",
+                 e->x, e->y, e->w, e->h, e->px);
+        txt(u, 986, y + 28, 18, COL_WHITE_DIM, line);
+        snprintf(line, sizeof(line), "颜色 #%s · 间距 %d%% · 换行 %s",
+                 color, e->gap, e->wrap ? "开" : "关");
+        txt(u, 986, y + 56, 18, COL_WHITE_DIM, line);
+    } else {
+        txt(u, 986, y, 18, COL_DIM, "选择元素查看属性 / Select an element");
+    }
+    int overlaps = layout_overlap_count(m);
+    if (overlaps == 0) {
+        txt(u, 986, y + 100, 17, COL_GREEN,
+            "布局检查：无元素重叠 / No overlapping elements");
+    } else {
+        char line[160];
+        snprintf(line, sizeof(line),
+                 "布局检查：检测到 %d 处重叠，请调整位置 / %d overlaps", overlaps, overlaps);
+        txt(u, 986, y + 100, 17, COL_AMBER, line);
+    }
+    txt(u, 986, y + 132, 16, COL_DIM,
+        "管理快捷键、密码验证、关机/重启二次确认不受布局影响。");
+    txt(u, 986, y + 154, 15, COL_DIM,
+        "Admin shortcut, password and power confirmations always remain active.");
+
+    draw_footer_hints(u,
+        "↑↓ 选择 · Enter 属性 · Space 显示/隐藏 · N 添加 · X 删除 · R 恢复默认 · E 导出 · I 导入 · Esc 返回");
+}
+
+static void render_modes_tab(Ui *u)
+{
+    if (u->layout_edit) {
+        render_layout_editor(u);
+        return;
+    }
+    WarnMode *m = current_mode(u);
+    draw_content_header(u, "显示模式配置", "Display modes",
+                        "切换需二次确认 · 修改立即保存 / Confirm before switching");
+    int top = 238;
+    for (int i = 0; i < MODE_ROWS; i++) {
+        int y = top + i * 42;
+        int sel = (u->mode_sel == i);
+        gfx_fill_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1120), Ss(u, 36),
+                       Ss(u, 7), sel ? COL_PANEL2 : 0xFF0A111Du);
+        if (sel) {
+            gfx_outline_round(&u->g, Sx(u, 392), Sy(u, y), Ss(u, 1120), Ss(u, 36),
+                              Ss(u, 7), Ss(u, 2), COL_BLUE);
+            gfx_fill(&u->g, Sx(u, 392), Sy(u, y + 5), Ss(u, 4), Ss(u, 26), COL_BLUE);
+        }
+        char lab[160];
+        mode_row_label(i, lab, sizeof(lab));
+        txt(u, 420, y + 25, 18, sel ? COL_TEXT : COL_WHITE_DIM, lab);
+
+        char **dst = NULL;
+        size_t cap = 0;
+        int maxchars = 0;
+        const char *edit_label = NULL;
+        char *text_dst = NULL;
+        if (mode_row_text(u, i, &text_dst, &cap, &maxchars, &edit_label)) {
+            dst = &text_dst;
+        }
+        if (u->editing && u->edit_dst && dst && u->edit_dst == *dst) {
+            int vx = Sx(u, 820);
+            int vmax = Sx(u, 1480);
+            int prefix = u->edit_cursor < 4000 ? u->edit_cursor : 4000;
+            char pre[4096];
+            memcpy(pre, u->edit ? u->edit : "", (size_t)prefix);
+            pre[prefix] = '\0';
+            int cursor_px = font_text_width(u->font, pre, Ss(u, 17));
+            int avail = vmax - vx;
+            if (cursor_px - u->edit_scroll > avail - Ss(u, 20)) {
+                u->edit_scroll = cursor_px - avail + Ss(u, 20);
+            }
+            if (cursor_px < u->edit_scroll) {
+                u->edit_scroll = cursor_px;
+            }
+            if (u->edit_scroll < 0) {
+                u->edit_scroll = 0;
+            }
+            txt_clip_px(u, vx - u->edit_scroll, y + 25, Ss(u, 17), COL_TEXT,
+                        u->edit ? u->edit : "", vx, vmax);
+            if (((u->now_ms / 500) & 1) == 0) {
+                gfx_fill(&u->g, vx + cursor_px - u->edit_scroll, Sy(u, y + 10),
+                         Ss(u, 2), Ss(u, 20), COL_TEXT);
+            }
+        } else {
+            char val[1024];
+            mode_row_value(u, i, val, sizeof(val));
+            txt_clip_px(u, Sx(u, 820), Sy(u, y + 25), Ss(u, 17),
+                        sel ? COL_TEXT : COL_MUTED, val, Sx(u, 820), Sx(u, 1480));
+        }
+    }
+
+    gfx_fill_round(&u->g, Sx(u, 1540), Sy(u, 238), Ss(u, 326), Ss(u, 250),
+                   Ss(u, 14), 0xFF0A111Du);
+    gfx_outline_round(&u->g, Sx(u, 1540), Sy(u, 238), Ss(u, 326), Ss(u, 250),
+                      Ss(u, 14), Ss(u, 1), COL_BORDER);
+    draw_logo_card(u, 1560, 258, 286, 210, u->cfg->warning_mode);
+    txt_center(u, 1703, 522, 17, COL_MUTED, "当前模式 LOGO / Mode logo");
+
+    int y = 560;
+    txt(u, 1540, y, 22, COL_TEXT, config_warnmode_name_zh(u->cfg->warning_mode));
+    txt(u, 1540, y + 24, 15, COL_DIM,
+        config_warnmode_name_en(u->cfg->warning_mode));
+    if (u->cfg->warning_mode == WARN_MODE_COMPLIANCE) {
+        txt(u, 1540, y + 62, 15, COL_WHITE_DIM, "仅显示 LOGO、合规声明和");
+        txt(u, 1540, y + 82, 15, COL_WHITE_DIM, "右下角快捷键提示。");
+    } else if (u->cfg->warning_mode == WARN_MODE_CUSTOM) {
+        char b[96];
+        snprintf(b, sizeof(b), "自定义布局：%d 个元素。", m->elem_count);
+        txt(u, 1540, y + 62, 15, COL_WHITE_DIM, b);
+        txt(u, 1540, y + 82, 15, COL_WHITE_DIM, "在布局编辑器中实时预览。");
+    } else {
+        txt(u, 1540, y + 62, 15, COL_WHITE_DIM, "完整警示页：标题、设备字段、");
+        txt(u, 1540, y + 82, 15, COL_WHITE_DIM, "底部说明、快捷键提示和系统名。");
+    }
+    txt(u, 1540, y + 130, 14, COL_DIM, "三种模式独立保存 LOGO、文字和布局。");
+    txt(u, 1540, y + 152, 14, COL_DIM, "管理入口与关机/重启确认始终有效。");
+    txt(u, 1540, y + 186, 14, COL_AMBER, "切换模式时需二次确认。");
+
+    draw_footer_hints(u,
+        "↑↓ 选择 · Enter 编辑/执行 · R 恢复声明默认 · E 导出 · I 导入 · Tab 切换");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1736,6 +2712,33 @@ static void render_about_tab(Ui *u)
     draw_footer_hints(u, "↑↓ 选择 · Enter 执行 · Tab 切换页面 · Esc 返回");
 }
 
+static void draw_inline_edit(Ui *u, int x, int y, int w, int px, const char *text)
+{
+    int vx = Sx(u, x);
+    int vmax = Sx(u, x + w);
+    int prefix = u->edit_cursor < 4000 ? u->edit_cursor : 4000;
+    char pre[4096];
+    memcpy(pre, text ? text : "", (size_t)prefix);
+    pre[prefix] = '\0';
+    int cursor_px = font_text_width(u->font, pre, Ss(u, px));
+    int avail = vmax - vx;
+    if (cursor_px - u->edit_scroll > avail - Ss(u, 20)) {
+        u->edit_scroll = cursor_px - avail + Ss(u, 20);
+    }
+    if (cursor_px < u->edit_scroll) {
+        u->edit_scroll = cursor_px;
+    }
+    if (u->edit_scroll < 0) {
+        u->edit_scroll = 0;
+    }
+    txt_clip_px(u, vx - u->edit_scroll, Sy(u, y), Ss(u, px), COL_TEXT,
+                text ? text : "", vx, vmax);
+    if (((u->now_ms / 500) & 1) == 0) {
+        gfx_fill(&u->g, vx + cursor_px - u->edit_scroll, Sy(u, y - 18),
+                 Ss(u, 2), Ss(u, 22), COL_TEXT);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Modals                                                             */
 /* ------------------------------------------------------------------ */
@@ -1802,10 +2805,16 @@ static void render_modal(Ui *u)
                 txt_right(u, 1048, y + 38, 14, COL_GREEN, "● 当前 / Active");
             }
         }
+        WarnMode *lm = current_mode(u);
+        if (lm->logo[0]) {
+            char custom[240];
+            snprintf(custom, sizeof(custom), "当前自定义 / Current custom: %s", lm->logo);
+            txt(u, 428, 860, 16, COL_AMBER, custom);
+        }
         txt(u, 428, 888, 17, COL_DIM,
-            "仅内置 GB.png 使用合规声明模式；自定义图像始终使用完整警示页。");
+            "LOGO 仅影响当前显示模式；登录页始终固定使用 Login.png。");
         txt(u, 428, 912, 17, COL_DIM,
-            "Only built-in GB.png uses declaration mode; custom images keep the full layout.");
+            "Applies to the current mode only; the login page always uses Login.png.");
         gfx_fill_round(&u->g, Sx(u, 1100), Sy(u, 290), Ss(u, 420), Ss(u, 420),
                        Ss(u, 14), 0xFF0A111Du);
         gfx_outline_round(&u->g, Sx(u, 1100), Sy(u, 290), Ss(u, 420), Ss(u, 420),
@@ -1879,6 +2888,203 @@ static void render_modal(Ui *u)
         return;
     }
 
+    if (u->modal == MODAL_MODE) {
+        gfx_fill_round(&u->g, Sx(u, 460), Sy(u, 190), Ss(u, 1000), Ss(u, 700),
+                       Ss(u, 24), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, 460), Sy(u, 190), Ss(u, 1000), Ss(u, 700),
+                          Ss(u, 24), Ss(u, 2), COL_BLUE);
+        txt_center(u, 960, 262, 34, COL_TEXT, "选择显示模式 / Select display mode");
+        txt_center(u, 960, 294, 18, COL_MUTED,
+                   "切换前会显示影响说明并二次确认 / A confirmation follows");
+        for (int i = 0; i < WARN_MODE_COUNT; i++) {
+            int y = 330 + i * 126;
+            int sel = (u->mode_choice == i);
+            if (sel) {
+                gfx_fill_round(&u->g, Sx(u, 510), Sy(u, y), Ss(u, 900), Ss(u, 108),
+                               Ss(u, 12), COL_PANEL2);
+                gfx_outline_round(&u->g, Sx(u, 510), Sy(u, y), Ss(u, 900), Ss(u, 108),
+                                  Ss(u, 12), Ss(u, 2), COL_BLUE);
+            } else {
+                gfx_fill_round(&u->g, Sx(u, 510), Sy(u, y), Ss(u, 900), Ss(u, 108),
+                               Ss(u, 12), 0xFF0A111Du);
+            }
+            txt(u, 540, y + 38, 25, sel ? COL_TEXT : COL_WHITE_DIM,
+                config_warnmode_name_zh(i));
+            txt(u, 540, y + 64, 16, COL_DIM, config_warnmode_name_en(i));
+            const char *desc = i == WARN_MODE_DISABLED
+                ? "完整警示页：标题、设备字段、底部说明、快捷键和系统名称"
+                : i == WARN_MODE_COMPLIANCE
+                  ? "仅 LOGO、GB 46864-2025 声明和右下角快捷键提示"
+                  : "由可视化布局元素组成的自定义页面";
+            txt(u, 540, y + 90, 16, COL_MUTED, desc);
+            if (i == u->cfg->warning_mode) {
+                txt_right(u, 1380, y + 40, 15, COL_GREEN, "● 当前 / Active");
+            }
+        }
+        txt_center(u, 960, 840, 17, COL_DIM,
+                   "↑↓ 选择 · Enter 继续 · Esc 取消 / Arrows, Enter, Esc");
+        return;
+    }
+
+    if (u->modal == MODAL_LABELS) {
+        WarnMode *m = current_mode(u);
+        gfx_fill_round(&u->g, Sx(u, 440), Sy(u, 160), Ss(u, 1040), Ss(u, 760),
+                       Ss(u, 24), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, 440), Sy(u, 160), Ss(u, 1040), Ss(u, 760),
+                          Ss(u, 24), Ss(u, 2), COL_BLUE);
+        txt(u, 490, 226, 32, COL_TEXT, "字段标签 / Field labels");
+        txt(u, 490, 254, 17, COL_MUTED,
+            "Enter 编辑中文 · E 编辑英文 · Esc 返回 / Enter ZH, E EN");
+        for (int i = 0; i < LABEL_ROWS; i++) {
+            int y = 286 + i * 82;
+            int sel = (u->label_sel == i);
+            gfx_fill_round(&u->g, Sx(u, 490), Sy(u, y), Ss(u, 940), Ss(u, 70),
+                           Ss(u, 9), sel ? COL_PANEL2 : 0xFF0A111Du);
+            if (sel) {
+                gfx_outline_round(&u->g, Sx(u, 490), Sy(u, y), Ss(u, 940), Ss(u, 70),
+                                  Ss(u, 9), Ss(u, 2), COL_BLUE);
+            }
+            char name[128];
+            snprintf(name, sizeof(name), "%s / %s", config_field_label_zh(i),
+                     config_field_label_en(i));
+            txt(u, 514, y + 30, 18, sel ? COL_TEXT : COL_WHITE_DIM, name);
+            int active_zh = (u->editing && u->edit_dst == m->label_zh[i]);
+            int active_en = (u->editing && u->edit_dst == m->label_en[i]);
+            if (active_zh) {
+                draw_inline_edit(u, 780, y + 30, 620, 18, u->edit ? u->edit : "");
+            } else {
+                txt_clip_px(u, Sx(u, 780), Sy(u, y + 30), Ss(u, 18), COL_WHITE_DIM,
+                            m->label_zh[i], Sx(u, 780), Sx(u, 1400));
+            }
+            if (active_en) {
+                draw_inline_edit(u, 780, y + 57, 620, 15, u->edit ? u->edit : "");
+            } else {
+                txt_clip_px(u, Sx(u, 780), Sy(u, y + 57), Ss(u, 15), COL_DIM,
+                            m->label_en[i], Sx(u, 780), Sx(u, 1400));
+            }
+        }
+        return;
+    }
+
+    if (u->modal == MODAL_TOGGLES) {
+        WarnMode *m = current_mode(u);
+        gfx_fill_round(&u->g, Sx(u, 540), Sy(u, 210), Ss(u, 840), Ss(u, 630),
+                       Ss(u, 24), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, 540), Sy(u, 210), Ss(u, 840), Ss(u, 630),
+                          Ss(u, 24), Ss(u, 2), COL_BLUE);
+        txt_center(u, 960, 280, 32, COL_TEXT, "元素显示开关 / Element visibility");
+        txt_center(u, 960, 310, 17, COL_MUTED,
+                   "Space/Enter 切换，立即保存 / Toggle and save immediately");
+        static const char *const labels[TOGGLE_ROWS] = {
+            "警示标题 / Title", "英文标题 / English subtitle",
+            "底部说明 / Footer", "快捷键提示 / Shortcut hint",
+            "系统名称 / System name"
+        };
+        int *flags[TOGGLE_ROWS] = {
+            &m->show_title, &m->show_subtitle, &m->show_footer,
+            &m->show_hint, &m->show_sysname
+        };
+        for (int i = 0; i < TOGGLE_ROWS; i++) {
+            int y = 360 + i * 80;
+            int sel = (u->toggle_sel == i);
+            if (sel) {
+                gfx_fill_round(&u->g, Sx(u, 580), Sy(u, y), Ss(u, 760), Ss(u, 62),
+                               Ss(u, 9), COL_PANEL2);
+                gfx_outline_round(&u->g, Sx(u, 580), Sy(u, y), Ss(u, 760), Ss(u, 62),
+                                  Ss(u, 9), Ss(u, 2), COL_BLUE);
+            }
+            txt(u, 610, y + 40, 22, sel ? COL_TEXT : COL_WHITE_DIM, labels[i]);
+            txt_right(u, 1300, y + 40, 20, *flags[i] ? COL_GREEN : COL_DIM,
+                      *flags[i] ? "● 显示 / On" : "○ 隐藏 / Off");
+        }
+        txt_center(u, 960, 800, 16, COL_DIM,
+                   "本机禁用模式使用这些开关；自定义模式由元素自身控制。");
+        return;
+    }
+
+    if (u->modal == MODAL_ELEM) {
+        WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+        WarnElem *e = (u->layout_sel >= 0 && u->layout_sel < m->elem_count)
+                      ? &m->elems[u->layout_sel] : NULL;
+        gfx_fill_round(&u->g, Sx(u, 470), Sy(u, 120), Ss(u, 980), Ss(u, 840),
+                       Ss(u, 24), COL_PANEL);
+        gfx_outline_round(&u->g, Sx(u, 470), Sy(u, 120), Ss(u, 980), Ss(u, 840),
+                          Ss(u, 24), Ss(u, 2), COL_BLUE);
+        txt(u, 510, 178, 30, COL_TEXT, "布局元素属性 / Layout element");
+        txt(u, 510, 204, 16, COL_MUTED,
+            "↑↓ 行 · ←→ 调整 · Enter 编辑文本 · Esc 关闭");
+        static const char *const labels[ELEM_ROWS] = {
+            "类型 / Type", "字段 / Field", "显示 / Visible",
+            "X 位置 / X", "Y 位置 / Y", "宽度 / Width", "高度 / Height",
+            "字号 / Font size", "对齐 / Align", "颜色 / Color",
+            "行距 / Line spacing", "换行 / Wrap",
+            "中文文本 / Text ZH", "英文文本 / Text EN"
+        };
+        for (int i = 0; i < ELEM_ROWS; i++) {
+            int y = 226 + i * 50;
+            int sel = (u->elem_row == i);
+            if (sel) {
+                gfx_fill_round(&u->g, Sx(u, 500), Sy(u, y), Ss(u, 920), Ss(u, 42),
+                               Ss(u, 7), COL_PANEL2);
+                gfx_outline_round(&u->g, Sx(u, 500), Sy(u, y), Ss(u, 920), Ss(u, 42),
+                                  Ss(u, 7), Ss(u, 2), COL_BLUE);
+            }
+            txt(u, 520, y + 28, 16, sel ? COL_TEXT : COL_WHITE_DIM, labels[i]);
+            if (!e) {
+                continue;
+            }
+            char val[512];
+            char color[16];
+            switch (i) {
+            case 0: snprintf(val, sizeof(val), "%s", config_elem_type_name(e->type)); break;
+            case 1: snprintf(val, sizeof(val), "%s", config_field_key(e->fld)); break;
+            case 2: snprintf(val, sizeof(val), "%s", e->show ? "开 / On" : "关 / Off"); break;
+            case 3: snprintf(val, sizeof(val), "%d", e->x); break;
+            case 4: snprintf(val, sizeof(val), "%d", e->y); break;
+            case 5: snprintf(val, sizeof(val), "%d", e->w); break;
+            case 6: snprintf(val, sizeof(val), "%d", e->h); break;
+            case 7: snprintf(val, sizeof(val), "%d px", e->px); break;
+            case 8:
+                snprintf(val, sizeof(val), "%s",
+                         e->align == WARN_ALIGN_CENTER ? "居中 / Center" :
+                         (e->align == WARN_ALIGN_RIGHT ? "右 / Right" : "左 / Left"));
+                break;
+            case 9:
+                config_color_to_hex(e->color, color, sizeof(color));
+                snprintf(val, sizeof(val), "#%s", color);
+                break;
+            case 10: snprintf(val, sizeof(val), "%d%%", e->gap); break;
+            case 11: snprintf(val, sizeof(val), "%s", e->wrap ? "开 / On" : "关 / Off"); break;
+            case 12:
+                if (u->editing && u->edit_dst == e->zh) {
+                    draw_inline_edit(u, 780, y + 28, 600, 16, u->edit ? u->edit : "");
+                    continue;
+                }
+                snprintf(val, sizeof(val), "%s", e->zh);
+                break;
+            default:
+                if (u->editing && u->edit_dst == e->en) {
+                    draw_inline_edit(u, 780, y + 28, 600, 16, u->edit ? u->edit : "");
+                    continue;
+                }
+                snprintf(val, sizeof(val), "%s", e->en);
+                break;
+            }
+            if (i == 9) {
+                unsigned c = e->color;
+                gfx_fill_round(&u->g, Sx(u, 780), Sy(u, y + 8), Ss(u, 24), Ss(u, 24),
+                               Ss(u, 4), c);
+                txt(u, 816, y + 28, 16, COL_WHITE_DIM, val);
+            } else {
+                txt_clip_px(u, Sx(u, 780), Sy(u, y + 28), Ss(u, 16),
+                            COL_WHITE_DIM, val, Sx(u, 780), Sx(u, 1400));
+            }
+        }
+        txt_center(u, 960, 934, 15, COL_DIM,
+                   "位置和尺寸为 1920×1080 设计坐标 / Design coordinates");
+        return;
+    }
+
     /* Generic message / confirmation card */
     int w = 1000, h = 520;
     int x = 460, y = 280;
@@ -1887,9 +3093,9 @@ static void render_modal(Ui *u)
                       Ss(u, 2), u->modal == MODAL_MESSAGE ? COL_BLUE : COL_AMBER);
     txt_center(u, 960, y + 92, 36, COL_TEXT, u->modal_title);
     char **lines = NULL;
-    int nl = font_wrap(u->font, u->modal_text, Ss(u, 23), Ss(u, w - 120), &lines, 4, "…");
+    int nl = font_wrap(u->font, u->modal_text, Ss(u, 21), Ss(u, w - 120), &lines, 6, "…");
     for (int i = 0; i < nl; i++) {
-        txt_center(u, 960, y + 170 + i * 38, 23, COL_WHITE_DIM, lines[i]);
+        txt_center(u, 960, y + 158 + i * 34, 21, COL_WHITE_DIM, lines[i]);
         free(lines[i]);
     }
     free(lines);
@@ -1932,6 +3138,8 @@ static void render(Ui *u)
             render_info_tab(u);
         } else if (u->tab == TAB_SECURITY) {
             render_security_tab(u);
+        } else if (u->tab == TAB_MODES) {
+            render_modes_tab(u);
         } else if (u->tab == TAB_DISPLAY) {
             render_display_tab(u);
         } else if (u->tab == TAB_LOGS) {
@@ -2063,6 +3271,9 @@ static void switch_tab(Ui *u, int dir)
     u->sec_sel = 0;
     u->disp_sel = 0;
     u->about_sel = 0;
+    u->mode_sel = 0;
+    u->layout_edit = 0;
+    u->layout_sel = 0;
     if (u->tab == TAB_LOGS) {
         load_logs(u);
     }
@@ -2223,33 +3434,43 @@ static void handle_edit_key(Ui *u, KeyEvent *ev)
     case KE_END:
         u->edit_cursor = u->edit_len;
         break;
-    case KE_ENTER:
+    case KE_ENTER: {
+        int generic = u->edit_dst != NULL;
         commit_edit(u);
-        if (u->sel + 1 < info_row_count()) {
+        if (!generic && u->sel + 1 < info_row_count()) {
             u->sel++;
             start_edit(u);
         }
         break;
-    case KE_TAB:
+    }
+    case KE_TAB: {
+        int generic = u->edit_dst != NULL;
         commit_edit(u);
-        if (u->sel + 1 < info_row_count()) {
-            u->sel++;
-        } else {
-            u->sel = 0;
+        if (!generic) {
+            if (u->sel + 1 < info_row_count()) {
+                u->sel++;
+            } else {
+                u->sel = 0;
+            }
         }
         u->needs_render = 1;
         break;
+    }
     case KE_ESC:
         cancel_edit(u);
         break;
-    case KE_CTRL_S:
+    case KE_CTRL_S: {
         if (ime_visible(&u->ime)) {
             toast(u, COL_AMBER, "请先完成拼音输入 / Finish IME composition first");
             break;
         }
+        int generic = u->edit_dst != NULL;
         commit_edit(u);
-        request_save(u);
+        if (!generic) {
+            request_save(u);
+        }
         break;
+    }
     default:
         break;
     }
@@ -2258,6 +3479,10 @@ static void handle_edit_key(Ui *u, KeyEvent *ev)
 
 static void handle_modal_key(Ui *u, KeyEvent *ev)
 {
+    if (u->editing) {
+        handle_edit_key(u, ev);
+        return;
+    }
     if (u->modal == MODAL_MESSAGE) {
         if (ev->type == KE_ENTER || ev->type == KE_ESC) {
             close_modal(u);
@@ -2384,6 +3609,256 @@ static void handle_modal_key(Ui *u, KeyEvent *ev)
         }
         return;
     }
+    if (u->modal == MODAL_MODE) {
+        if (ev->type == KE_ESC) {
+            close_modal(u);
+            return;
+        }
+        if (ev->type == KE_UP) {
+            u->mode_choice = (u->mode_choice + WARN_MODE_COUNT - 1) % WARN_MODE_COUNT;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN) {
+            u->mode_choice = (u->mode_choice + 1) % WARN_MODE_COUNT;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_ENTER) {
+            if (u->mode_choice == u->cfg->warning_mode) {
+                close_modal(u);
+                toast(u, COL_AMBER, "已是当前显示模式 / Already active");
+                return;
+            }
+            u->pending_mode = u->mode_choice;
+            char text[900];
+            snprintf(text, sizeof(text),
+                     "将警示页从「%s」切换为「%s」。\n"
+                     "切换后警示页立即刷新，三种模式的 LOGO、文字和布局分别保存。\n"
+                     "管理快捷键、密码验证、关机/重启二次确认始终保留。\n"
+                     "Switch from %s to %s? The warning page refreshes immediately.",
+                     config_warnmode_name_zh(u->cfg->warning_mode),
+                     config_warnmode_name_zh(u->pending_mode),
+                     config_warnmode_name_en(u->cfg->warning_mode),
+                     config_warnmode_name_en(u->pending_mode));
+            set_modal(u, MODAL_CONFIRM_MODE, "确认切换显示模式 / Confirm mode switch",
+                      text);
+        }
+        return;
+    }
+    if (u->modal == MODAL_CONFIRM_MODE) {
+        if (ev->type == KE_ENTER || (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            apply_mode_switch(u);
+        } else if (ev->type == KE_ESC || (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            close_modal(u);
+        }
+        return;
+    }
+    if (u->modal == MODAL_CONFIRM_RESET_MODE) {
+        if (ev->type == KE_ENTER || (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            close_modal(u);
+            reset_current_mode(u);
+        } else if (ev->type == KE_ESC || (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            close_modal(u);
+        }
+        return;
+    }
+    if (u->modal == MODAL_COMPLIANCE_RISK) {
+        if (ev->type == KE_ENTER || (ev->type == KE_CHAR && (ev->ch == 'y' || ev->ch == 'Y'))) {
+            close_modal(u);
+            begin_mode_row_edit(u, u->pending_row);
+        } else if (ev->type == KE_ESC || (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N'))) {
+            close_modal(u);
+            toast(u, COL_AMBER, "已取消修改合规声明 / Declaration unchanged");
+        }
+        return;
+    }
+    if (u->modal == MODAL_LABELS) {
+        if (ev->type == KE_ESC) {
+            close_modal(u);
+            return;
+        }
+        if (ev->type == KE_UP) {
+            u->label_sel = (u->label_sel + LABEL_ROWS - 1) % LABEL_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN) {
+            u->label_sel = (u->label_sel + 1) % LABEL_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        WarnMode *m = current_mode(u);
+        if (ev->type == KE_ENTER) {
+            start_text_edit(u, m->label_zh[u->label_sel],
+                            sizeof(m->label_zh[u->label_sel]), 20, "字段标签中文");
+            return;
+        }
+        if (ev->type == KE_CHAR && (ev->ch == 'e' || ev->ch == 'E')) {
+            start_text_edit(u, m->label_en[u->label_sel],
+                            sizeof(m->label_en[u->label_sel]), 20, "字段标签英文");
+            return;
+        }
+        return;
+    }
+    if (u->modal == MODAL_TOGGLES) {
+        if (ev->type == KE_ESC) {
+            close_modal(u);
+            return;
+        }
+        if (ev->type == KE_UP) {
+            u->toggle_sel = (u->toggle_sel + TOGGLE_ROWS - 1) % TOGGLE_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN) {
+            u->toggle_sel = (u->toggle_sel + 1) % TOGGLE_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_ENTER ||
+            (ev->type == KE_CHAR && ev->ch == ' ')) {
+            WarnMode *m = current_mode(u);
+            int *flags[TOGGLE_ROWS] = {
+                &m->show_title, &m->show_subtitle, &m->show_footer,
+                &m->show_hint, &m->show_sysname
+            };
+            *flags[u->toggle_sel] = !*flags[u->toggle_sel];
+            char what[200];
+            snprintf(what, sizeof(what), "显示模式元素开关 %d = %d",
+                     u->toggle_sel, *flags[u->toggle_sel] ? 1 : 0);
+            save_mode_change(u, what);
+            u->needs_render = 1;
+            return;
+        }
+        return;
+    }
+    if (u->modal == MODAL_ELEM) {
+        WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+        WarnElem *e = (u->layout_sel >= 0 && u->layout_sel < m->elem_count)
+                      ? &m->elems[u->layout_sel] : NULL;
+        if (ev->type == KE_ESC) {
+            close_modal(u);
+            return;
+        }
+        if (ev->type == KE_UP) {
+            u->elem_row = (u->elem_row + ELEM_ROWS - 1) % ELEM_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_DOWN) {
+            u->elem_row = (u->elem_row + 1) % ELEM_ROWS;
+            u->needs_render = 1;
+            return;
+        }
+        if (!e) {
+            return;
+        }
+        int dir = ev->type == KE_RIGHT ? 1 : (ev->type == KE_LEFT ? -1 : 0);
+        if (ev->type == KE_ENTER && u->elem_row == 12) {
+            start_text_edit(u, e->zh, sizeof(e->zh), 160, "自定义布局中文");
+            return;
+        }
+        if (ev->type == KE_ENTER && u->elem_row == 13) {
+            start_text_edit(u, e->en, sizeof(e->en), 160, "自定义布局英文");
+            return;
+        }
+        if (ev->type == KE_ENTER && u->elem_row == 2) {
+            e->show = !e->show;
+            save_mode_change(u, "自定义布局元素显示切换");
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_ENTER && u->elem_row == 11) {
+            e->wrap = !e->wrap;
+            save_mode_change(u, "自定义布局元素换行切换");
+            u->needs_render = 1;
+            return;
+        }
+        if (ev->type == KE_CHAR && ev->ch == ' ') {
+            if (u->elem_row == 2) {
+                e->show = !e->show;
+            } else if (u->elem_row == 11) {
+                e->wrap = !e->wrap;
+            } else {
+                return;
+            }
+            save_mode_change(u, "自定义布局元素开关切换");
+            u->needs_render = 1;
+            return;
+        }
+        if (dir == 0 && ev->type != KE_ENTER) {
+            return;
+        }
+        int changed = 1;
+        switch (u->elem_row) {
+        case 0:
+            e->type = (e->type + dir + WARN_ELEM_TYPE_COUNT) % WARN_ELEM_TYPE_COUNT;
+            break;
+        case 1:
+            e->fld = (e->fld + dir + FLD_COUNT) % FLD_COUNT;
+            break;
+        case 2:
+            e->show = !e->show;
+            break;
+        case 3:
+            e->x += dir * 10;
+            break;
+        case 4:
+            e->y += dir * 10;
+            break;
+        case 5:
+            e->w += dir * 20;
+            break;
+        case 6:
+            e->h += dir * 20;
+            break;
+        case 7:
+            e->px += dir * 2;
+            break;
+        case 8:
+            e->align = (e->align + dir + 3) % 3;
+            break;
+        case 9: {
+            int ci = -1;
+            for (int c = 0; c < ELEM_COLOR_COUNT; c++) {
+                if (ELEM_COLORS[c] == e->color) {
+                    ci = c;
+                    break;
+                }
+            }
+            ci = ci < 0 ? 0 : (ci + dir + ELEM_COLOR_COUNT) % ELEM_COLOR_COUNT;
+            e->color = ELEM_COLORS[ci];
+            break;
+        }
+        case 10:
+            e->gap += dir * 10;
+            break;
+        case 11:
+            e->wrap = !e->wrap;
+            break;
+        default:
+            changed = 0;
+            break;
+        }
+        if (changed) {
+            if (e->x < 0) e->x = 0;
+            if (e->x > 1870) e->x = 1870;
+            if (e->y < 0) e->y = 0;
+            if (e->y > 1050) e->y = 1050;
+            if (e->w < 50) e->w = 50;
+            if (e->w > 1920 - e->x) e->w = 1920 - e->x;
+            if (e->h < 30) e->h = 30;
+            if (e->h > 1080 - e->y) e->h = 1080 - e->y;
+            if (e->px < 8) e->px = 8;
+            if (e->px > 160) e->px = 160;
+            if (e->gap < 80) e->gap = 80;
+            if (e->gap > 250) e->gap = 250;
+            save_mode_change(u, "自定义布局元素属性已调整");
+        }
+        u->needs_render = 1;
+        return;
+    }
 }
 
 static void handle_admin_key(Ui *u, KeyEvent *ev)
@@ -2400,6 +3875,11 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
         return;
     }
 
+    if (ev->type == KE_ESC && u->layout_edit) {
+        u->layout_edit = 0;
+        u->needs_render = 1;
+        return;
+    }
     if (ev->type == KE_ESC) {
         if (u->dirty) {
             set_modal(u, MODAL_EXIT_DIRTY, "有未保存的修改 / Unsaved changes",
@@ -2422,7 +3902,7 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
     if (ev->type == KE_CTRL_S) {
         if (u->tab == TAB_INFO) {
             request_save(u);
-        } else if (u->tab == TAB_DISPLAY) {
+        } else if (u->tab == TAB_DISPLAY || u->tab == TAB_MODES) {
             if (config_validate(u->cfg, NULL, NULL, 0) == 0) {
                 if (config_save(u->cfg) == 0) {
                     u->dirty = 0;
@@ -2474,26 +3954,120 @@ static void handle_admin_key(Ui *u, KeyEvent *ev)
         return;
     }
 
+    if (u->tab == TAB_MODES) {
+        if (u->layout_edit) {
+            WarnMode *m = &u->cfg->mode[WARN_MODE_CUSTOM];
+            if (ev->type == KE_UP) {
+                if (m->elem_count > 0) {
+                    u->layout_sel = (u->layout_sel + m->elem_count - 1) % m->elem_count;
+                }
+                u->needs_render = 1;
+            } else if (ev->type == KE_DOWN) {
+                if (m->elem_count > 0) {
+                    u->layout_sel = (u->layout_sel + 1) % m->elem_count;
+                }
+                u->needs_render = 1;
+            } else if (ev->type == KE_ENTER) {
+                if (m->elem_count > 0) {
+                    u->elem_row = 0;
+                    set_modal(u, MODAL_ELEM, "布局元素属性 / Layout element",
+                              "调整位置、尺寸、字号、颜色和文本。");
+                }
+            } else if (ev->type == KE_CHAR &&
+                       (ev->ch == ' ' ) && m->elem_count > 0) {
+                WarnElem *e = &m->elems[u->layout_sel];
+                e->show = !e->show;
+                char what[160];
+                snprintf(what, sizeof(what), "自定义布局元素 %d 显示=%d",
+                         u->layout_sel + 1, e->show ? 1 : 0);
+                save_mode_change(u, what);
+                u->needs_render = 1;
+            } else if (ev->type == KE_CHAR && (ev->ch == 'n' || ev->ch == 'N')) {
+                layout_add_element(u);
+                u->needs_render = 1;
+            } else if (ev->type == KE_CHAR && (ev->ch == 'x' || ev->ch == 'X')) {
+                layout_delete_element(u);
+                u->needs_render = 1;
+            } else if (ev->type == KE_CHAR && (ev->ch == 'r' || ev->ch == 'R')) {
+                set_modal(u, MODAL_CONFIRM_RESET_MODE,
+                          "恢复自定义布局默认 / Restore custom layout",
+                          "将删除当前全部自定义元素并恢复内置示例布局。\n"
+                          "This removes the current elements and restores the built-in layout.");
+            } else if (ev->type == KE_CHAR && (ev->ch == 'e' || ev->ch == 'E')) {
+                mode_export_custom(u);
+            } else if (ev->type == KE_CHAR && (ev->ch == 'i' || ev->ch == 'I')) {
+                mode_import_custom(u);
+            }
+            return;
+        }
+        if (ev->type == KE_UP) {
+            u->mode_sel = (u->mode_sel + MODE_ROWS - 1) % MODE_ROWS;
+            u->needs_render = 1;
+        } else if (ev->type == KE_DOWN) {
+            u->mode_sel = (u->mode_sel + 1) % MODE_ROWS;
+            u->needs_render = 1;
+        } else if (ev->type == KE_CHAR && (ev->ch == 'r' || ev->ch == 'R')) {
+            if (u->cfg->warning_mode == WARN_MODE_COMPLIANCE &&
+                (u->mode_sel == 4 || u->mode_sel == 5)) {
+                WarnMode def;
+                config_warnmode_defaults(&def, WARN_MODE_COMPLIANCE);
+                WarnMode *m = &u->cfg->mode[WARN_MODE_COMPLIANCE];
+                snprintf(m->decl_zh, sizeof(m->decl_zh), "%s", def.decl_zh);
+                snprintf(m->decl_en, sizeof(m->decl_en), "%s", def.decl_en);
+                save_mode_change(u, "合规声明文案已恢复默认值");
+                toast(u, COL_GREEN, "声明文案已恢复默认 / Declaration reset");
+            } else {
+                toast(u, COL_AMBER, "将光标置于合规声明行后按 R 恢复默认 / Select a declaration row");
+            }
+            u->needs_render = 1;
+        } else if (ev->type == KE_CHAR && (ev->ch == 'e' || ev->ch == 'E')) {
+            mode_export_custom(u);
+            u->needs_render = 1;
+        } else if (ev->type == KE_CHAR && (ev->ch == 'i' || ev->ch == 'I')) {
+            mode_import_custom(u);
+            u->needs_render = 1;
+        } else if (ev->type == KE_ENTER) {
+            if (u->mode_sel == 0) {
+                u->mode_choice = u->cfg->warning_mode;
+                set_modal(u, MODAL_MODE, "选择显示模式 / Select display mode", NULL);
+            } else if (u->mode_sel == 1) {
+                open_logo_picker(u);
+            } else if (u->mode_sel >= 2 && u->mode_sel <= 12) {
+                request_mode_row_edit(u, u->mode_sel);
+            } else if (u->mode_sel == 13) {
+                u->label_sel = 0;
+                set_modal(u, MODAL_LABELS, "字段标签 / Field labels", NULL);
+            } else if (u->mode_sel == 14) {
+                u->toggle_sel = 0;
+                set_modal(u, MODAL_TOGGLES, "元素显示开关 / Visibility", NULL);
+            } else if (u->mode_sel == 15) {
+                if (u->cfg->warning_mode == WARN_MODE_CUSTOM) {
+                    u->layout_edit = 1;
+                    u->layout_sel = 0;
+                } else {
+                    toast(u, COL_AMBER, "仅用户自定义模式可编辑布局 / Custom mode only");
+                }
+            } else if (u->mode_sel == 16) {
+                set_modal(u, MODAL_CONFIRM_RESET_MODE,
+                          "恢复本模式默认 / Restore mode defaults",
+                          "将恢复当前模式的 LOGO、文字、字段标签和布局默认值。\n"
+                          "Restore this mode's logo, text, labels and layout?");
+            }
+            u->needs_render = 1;
+        }
+        return;
+    }
+
     if (u->tab == TAB_DISPLAY) {
-        int rows = FLD_COUNT + 1;
+        int rows = FLD_COUNT;
         if (ev->type == KE_UP) {
             u->disp_sel = (u->disp_sel + rows - 1) % rows;
             u->needs_render = 1;
         } else if (ev->type == KE_DOWN) {
             u->disp_sel = (u->disp_sel + 1) % rows;
             u->needs_render = 1;
-        } else if (ev->type == KE_CHAR && ev->ch == ' ') {
-            if (u->disp_sel < FLD_COUNT) {
-                apply_display_toggle(u);
-            } else {
-                open_logo_picker(u);
-            }
-        } else if (ev->type == KE_ENTER) {
-            if (u->disp_sel < FLD_COUNT) {
-                apply_display_toggle(u);
-            } else {
-                open_logo_picker(u);
-            }
+        } else if ((ev->type == KE_CHAR && ev->ch == ' ') || ev->type == KE_ENTER) {
+            apply_display_toggle(u);
         }
         return;
     }
@@ -2617,7 +4191,7 @@ static int load_assets(Ui *u)
     if (image_load(path, &u->logo_login, 2048, 8 * 1024 * 1024) == 0) {
         u->has_login = 1;
     }
-    reload_active_logo(u);
+    reload_mode_logo(u);
     return 0;
 }
 
@@ -2745,7 +4319,7 @@ int ui_run(Config *cfg, Storage *st, const char *asset_dir, const char *fbdev)
     if (u->has_default) image_free(&u->logo_default);
     if (u->has_gb) image_free(&u->logo_gb);
     if (u->has_login) image_free(&u->logo_login);
-    if (u->has_active) image_free(&u->logo_active);
+    if (u->has_mode_logo) image_free(&u->mode_logo);
     if (u->has_preview) image_free(&u->logo_preview);
     for (int i = 0; i < u->log_count; i++) free(u->log_lines[i]);
     free(u->log_lines);

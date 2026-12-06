@@ -6,8 +6,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `dist/tda-os-1.1.2-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
-| `dist/tda-os-1.1.2-x86_64.iso.sha256` | ISO 校验值 |
+| `dist/tda-os-1.2.0-x86_64.iso` | 混合 ISO，可写入 U 盘、刻录光盘或挂载为虚拟光驱；BIOS 与 UEFI 双启动 |
+| `dist/tda-os-1.2.0-x86_64.iso.sha256` | ISO 校验值 |
 | `deploy/deploy-usb.sh` | Linux 下写 U 盘并自动创建 `TDA-DATA` 持久化分区 |
 | `docs/` | 部署、管理、配置、安装、验证、安全文档 |
 
@@ -56,9 +56,9 @@ sudo deploy/deploy-usb.sh /dev/sdX
 
 ```bash
 # 1) 写入 ISO（notrunc：设备比 ISO 大时不要截断设备）
-sudo dd if=dist/tda-os-1.1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=dist/tda-os-1.2.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 # 保存 440 字节引导代码
-dd if=dist/tda-os-1.1.2-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
+dd if=dist/tda-os-1.2.0-x86_64.iso of=/tmp/mbr.bin bs=440 count=1
 
 # 2) 扩展 GPT 到设备末尾并新增持久化分区
 sudo sgdisk -e /dev/sdX
@@ -81,7 +81,7 @@ sudo mkfs.vfat -F 32 -n TDA-DATA /dev/sdX4
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘。
 2. `设备 / Device` 选择目标 U 盘。**整盘数据会被清除**，确认不要选成系统盘。
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.2-x86_64.iso`。
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.2.0-x86_64.iso`。
 4. Rufus 将镜像识别为 ISOHybrid 并自动使用 **DD 映像模式
    （DD Image mode）**。如果界面仍显示 `ISO 映像模式 / ISO Image mode`，
    请手动改为 **DD 映像模式**。
@@ -133,7 +133,7 @@ Windows 的“磁盘管理”对 ISOHybrid GPT 的处理因版本而异，可能
 ### 3.3 光盘 / DVD
 
 直接刻录 ISO（任意 ISO 刻录工具，无需解压）。光盘为只读介质，**修改无法持久化**：
-每次启动都在内存中使用默认配置，警示页底部会显示持久化不可用提示。
+每次启动都在内存中使用默认配置，警示页左上角会显示持久化不可用提示。
 
 若希望光盘启动 + 持久化，可在设备内置硬盘或另一个 U 盘上创建一个卷标为
 `TDA-DATA` 的 FAT32 分区；系统启动时会自动扫描并挂载。
@@ -151,7 +151,7 @@ Windows 的“磁盘管理”对 ISOHybrid GPT 的处理因版本而异，可能
 truncate -s 128M tda-data.img
 mkfs.vfat -F 32 -n TDA-DATA tda-data.img
 qemu-system-x86_64 -m 1024 \
-  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.1.2-x86_64.iso \
+  -drive if=none,id=cd,format=raw,file=dist/tda-os-1.2.0-x86_64.iso \
   -device ide-cd,drive=cd \
   -drive if=none,id=data,format=raw,file=tda-data.img \
   -device ide-hd,drive=data
@@ -192,7 +192,7 @@ Windows 的“快速启动”和休眠会把磁盘置于混合状态；部署前
 1. 插入 U 盘/光盘，开机选择对应启动项；
 2. 数秒内出现全屏警示页：LOGO、`本机已禁用 / This device is disabled`、
    设备信息面板、底部提示；
-3. 若使用 `deploy-usb.sh`，页面底部**不应**出现“持久化存储未就绪”提示；
+3. 若使用 `deploy-usb.sh`，页面左上角**不应**出现“持久化存储未就绪”提示；
 4. 按默认快捷键 `F2`，输入 `cesi@1234` 进入管理界面；
 5. 修改“部门”等字段，`Ctrl+S` 保存，确认提示“已保存”；
 6. 通过“关于 → 重启设备”重启，确认修改仍然显示；
@@ -206,7 +206,7 @@ Windows 的“快速启动”和休眠会把磁盘置于混合状态；部署前
 | --- | --- |
 | UEFI 启动黑屏或回到固件菜单 | 关闭 Secure Boot；确认从 `UEFI:` 项启动；确认 GPT 中有 EFI 分区（`sgdisk -p /dev/sdX` 应显示 `EF00 EFI boot partition`） |
 | BIOS 启动提示 no bootable device | 确认 Rufus 使用 DD 模式（不是 ISO 模式）；确认未用分区软件重建分区表；确认固件已启用 CSM/Legacy 并关闭 Secure Boot |
-| 页面底部提示“持久化存储未就绪” | 未找到卷标为 `TDA-DATA` 的 FAT32 分区；检查卷标拼写、分区是否被格式化、是否被其他系统占用 |
+| 页面左上角提示“持久化存储未就绪” | 未找到卷标为 `TDA-DATA` 的 FAT32 分区；检查卷标拼写、分区是否被格式化、是否被其他系统占用 |
 | 修改重启后丢失 | 同上；光盘/只读介质无法持久化属正常现象 |
 | 键盘无响应 | 使用 USB 键盘并确认固件开启 USB Legacy/UEFI USB 支持；换一个 USB 口；PS/2 键盘通常可用 |
 | 显示内容偏小/黑边 | 系统按 1920×1080 设计空间等比缩放并留黑边，属于预期行为；可在固件中提高分辨率 |

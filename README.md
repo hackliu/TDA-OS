@@ -8,7 +8,7 @@
 
 TDA-OS 是一个面向 **x86_64 禁用/封存终端** 的离线警示操作系统。设备上电后直接进入
 全屏中英文警示页，不提供桌面、终端、文件管理器或网络入口；管理员通过可配置快捷键
-和密码进入管理界面，维护设备归属信息、显示字段、警示 LOGO、快捷键和安全策略。
+和密码进入管理界面，维护设备归属信息、显示模式、显示字段、警示 LOGO、快捷键和安全策略。
 配置保存在独立的 FAT32 分区 `TDA-DATA`，重启或断电后保持。
 
 系统还内置“安装到硬盘”功能：可从 ISO/U 盘安装到 SATA、SAS、SCSI、NVMe、USB、
@@ -55,6 +55,7 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 - 不提供 shell、busybox、包管理器、浏览器或网络协议栈；
 - 设备归属信息（部门、责任人、资产编号、型号、密级、序列号、备注）直接展示；
 - 只有知道管理快捷键和密码的人才能进入管理界面；
+- 支持三种可配置警示页模式：**本机禁用模式**、**合规声明模式**、**用户自定义模式**；
 - 支持 GB 46864-2025 数据清除检测场景的**合规声明模式**；
 - 支持安装到内置硬盘并从硬盘独立启动，便于批量部署和退役设备留用。
 
@@ -68,14 +69,16 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 ### 2.1 开机警示页
 
 - 上电后数秒内直接进入全屏警示页，无桌面、无终端、无文件管理器；
-- 中英文标题：`本机已禁用` / `This device is disabled`；
+- 默认**本机禁用模式**显示中英文标题、设备信息、底部说明、快捷键提示和
+  系统名称 `TDA-OS`；
 - 设备信息面板：部门、责任人、固定资产编号、设备型号、设备密级、设备序列号、
   备注；字段可在后台逐项显示/隐藏；
-- 空字段显示 `未填写 / Not provided`；
+- 空字段显示可配置占位（默认 `未填写 / Not provided`）；
 - 警示页关机/重启快捷键（默认 `F8` / `F6`）全局生效，按下后弹出 30 秒倒计时
   二次确认框；`Enter` / `Y` 确认，`Esc` / `N` 或倒计时结束取消；
-- 右下角固定显示当前快捷键提示（如 `关机 F8 / 重启 F6`）和系统名称 `TDA-OS`；
-- 未连接 `TDA-DATA` 持久化分区时，底部醒目提示修改将在重启后丢失；
+- 右下角显示当前快捷键提示（如 `关机 F8 / 重启 F6`）和系统名称；
+- 三种模式的 LOGO、文字、字段标签和自定义布局均可独立配置；
+- 未连接 `TDA-DATA` 持久化分区时，左上角醒目提示修改将在重启后丢失；
 - 1920×1080 设计空间按分辨率等比缩放并留边，适配 1024×768 及以上常见分辨率。
 
 ### 2.2 密码保护的管理界面
@@ -87,33 +90,34 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
   均按实际大小写输入，`Shift` 可临时反向；键盘指示灯同步，USB 键盘热插拔后
   自动继承当前状态；登录页和密码框显示 Caps Lock 提示；
 - 登录失败次数、临时锁定、自动锁定时间均可配置；
-- 管理界面包含：设备信息、安全设置、显示与 LOGO、操作日志、关于；
+- 管理界面包含：设备信息、安全设置、显示模式、字段显示、操作日志、关于；
 - 键盘操作：`↑↓` 选择、`Enter` 编辑/确认、`Tab` 切换页面、`Esc` 返回；
 - 内置拼音输入法，支持中英文混排与多音节候选；中文输入法激活时，Caps Lock
   产生的大写字母直接作为 ASCII 输入，不影响拼音与候选词选择。
 
-### 2.3 LOGO 与 GB 声明模式
+### 2.3 三种显示模式
 
-三个内置 LOGO：
+管理界面“显示模式”页可配置三种模式；默认**本机禁用模式**：
 
-| 选择 | 警示页行为 |
-| --- | --- |
-| `Logo.png`（默认） | 完整警示页：LOGO、标题、设备信息、底部提示 |
-| `GB.png` | **合规声明模式**：只显示 GB LOGO、声明文案和右下角快捷键提示 |
-| `Login.png` | 警示页使用 `Login.png`，恢复完整警示内容 |
+| 模式 | 默认内容 | 配置能力 |
+| --- | --- | --- |
+| 本机禁用模式 | `Logo.png`、中英文标题、设备字段、底部说明、快捷键提示、`TDA-OS` | LOGO、全部文字、字段标签、显示开关、字段可见性 |
+| 合规声明模式 | `GB.png`、GB 46864-2025 声明、右下角快捷键提示 | LOGO、声明文案、快捷键提示；声明可一键恢复默认 |
+| 用户自定义模式 | 10 个内置示例布局元素 | 增删元素、显示/隐藏、位置、尺寸、字号、对齐、颜色、行距、换行、中英文文本、预览、导入/导出 |
 
-- 选择**内置** `GB.png` 时，LOGO 下方仅显示：
+- 三种模式分别保存自己的 LOGO、文字、字段标签和布局；切换立即刷新，重启后保持；
+- 模式切换需要二次确认并显示影响说明；
+- 合规声明模式默认仅显示：
   `该送检样机通过 GB 46864-2025《数据安全技术 电子产品信息清除技术要求》检测。`
-- 合规声明模式还保留右下角 `关机 F8 / 重启 F6` 提示（随自定义快捷键变化），
-  不显示中英文“本机已禁用”、部门、责任人、固定资产编号、设备型号、序列号、
-  备注、系统名称或其他提示文字；
-- GB 模式下管理快捷键与关机/重启快捷键仍然全局有效；按 `F8`/`F6` 会弹出
-  二次确认框，`Enter`/`Y` 执行，`Esc`/`N` 或 30 秒超时不执行；
-- 只有**内置** `GB.png` 触发声明模式；`/tda/logo/` 中的自定义图片（即使文件名
-  为 `GB.png`）始终使用完整警示页；
-- 登录页 Logo **始终**使用 `Login.png`，不受警示页选择影响；
-- 选择器显示 `● 当前 / Active` 和实时预览；切换立即生效，重启后保持；
-- 内置图损坏、自定义图无法解码或配置异常时回退到 `Logo.png` 完整模式。
+  和右下角 `关机 F8 / 重启 F6`，不显示“本机已禁用”、设备字段、系统名称等；
+- 编辑合规声明文案前会弹出合规风险提示；按 `R` 可一键恢复默认声明；
+- 自定义模式提供可视化布局编辑器和 1920×1080 实时预览，支持导入/导出
+  `TDA-DATA:/tda/custom-layout.ini`；
+- 登录页 Logo **始终**使用 `Login.png`，不受警示页模式影响；
+- 模式 LOGO 缺失或损坏时回退到该模式的默认内置 LOGO；配置异常回退默认配置；
+- 管理快捷键、密码验证、关机/重启二次确认在任何模式下都不可关闭。
+
+详细操作见 [docs/07-display-modes.md](docs/07-display-modes.md)。
 
 ### 2.4 “关于”页佐证信息
 
@@ -139,7 +143,7 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 
 - “关于”页提供“关机 / Power off”：二次确认（30 秒超时自动取消）后先保存
   配置，再通过 ACPI 安全关机；失败时显示原因并写入日志；
-- 操作日志：登录、失败、锁定、保存、密码修改、LOGO 切换、重启、关机、安装；
+- 操作日志：登录、失败、锁定、保存、密码修改、模式切换、文字/LOGO/布局修改、导入导出、重启、关机、安装；
 - 自动锁定：管理界面无操作到时返回警示页；
 - 恢复出厂设置：删除 `TDA-DATA:/tda/config.ini` 后重启；
 - 无网络、无 shell、无包管理器、无远程管理接口。
@@ -156,6 +160,10 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 
 ![GB 声明模式](docs/images/warning-gb.png)
 
+### 用户自定义模式
+
+![用户自定义模式](docs/images/warning-custom.png)
+
 ### 管理登录页（固定 Login.png）
 
 ![管理登录页](docs/images/login.png)
@@ -163,6 +171,10 @@ eMMC、virtio、VMware PVSCSI/LSI 等磁盘，安装完成后移除启动介质�
 ### 设备信息管理
 
 ![设备信息管理](docs/images/admin-device.png)
+
+### 显示模式与自定义布局编辑器
+
+![自定义布局编辑器](docs/images/admin-layout.png)
 
 ### 关于页与只读佐证信息
 
@@ -338,8 +350,8 @@ scripts/check_build_deps.sh
 make iso DEV=0
 
 # 3. 产物
-ls -lh dist/tda-os-1.1.2-x86_64.iso
-sha256sum -c dist/tda-os-1.1.2-x86_64.iso.sha256
+ls -lh dist/tda-os-1.2.0-x86_64.iso
+sha256sum -c dist/tda-os-1.2.0-x86_64.iso.sha256
 ```
 
 构建过程：
@@ -405,7 +417,7 @@ Rufus 写入本镜像时会使用 **DD 映像模式（DD Image mode）**，逐�
 
 1. 从 <https://rufus.ie> 下载 Rufus 4.x（便携版即可），插入 U 盘；
 2. `设备 / Device` 选择目标 U 盘（**整盘数据会被清除**）；
-3. `引导类型选择 / Boot selection` 选择 `tda-os-1.1.2-x86_64.iso`；
+3. `引导类型选择 / Boot selection` 选择 `tda-os-1.2.0-x86_64.iso`；
 4. Rufus 识别为 ISOHybrid 后会自动使用 **DD 映像模式**。若界面仍显示
    `ISO 映像模式 / ISO Image mode`，请手动改为 **DD 映像模式**；
 5. `分区类型 / Partition scheme` 与 `目标系统 / Target system` 在 DD 模式下
@@ -482,7 +494,8 @@ DD 写入后 U 盘剩余空间不会自动创建持久化分区。推荐在 Linu
 | --- | --- |
 | 设备信息 | 部门、责任人、固定资产编号、设备型号、设备密级、序列号、备注 |
 | 安全设置 | 修改密码、管理快捷键、自动锁定、失败次数、锁定时长 |
-| 显示与 LOGO | 七个字段显示/隐藏、三个内置 LOGO、自定义 LOGO、预览 |
+| 显示模式 | 三种警示页模式切换；按模式配置 LOGO、全部文字、字段标签、显示开关和自定义布局 |
+| 字段显示 | 本机禁用模式的七个设备字段显示/隐藏 |
 | 操作日志 | `/data/tda/admin.log`，支持滚动/翻页 |
 | 关于 | 版本、构建日期、分辨率、存储状态、键盘、运行时长、快捷键、只读佐证信息、重启/关机/安装/返回 |
 
@@ -531,10 +544,11 @@ DD 写入后 U 盘剩余空间不会自动创建持久化分区。推荐在 Linu
 
 ### 11.2 管理界面替换
 
-1. 登录 → `Tab` 到“显示与 LOGO” → `↓` 到“警示 LOGO” → `Enter`；
+1. 登录 → `Tab` 到“显示模式” → 选择“本模式 LOGO” → `Enter`；
 2. 选择 `Logo.png`、`GB.png`、`Login.png`，或 `/tda/logo/` 中的自定义图片；
 3. `↑↓` 预览，`Enter` 应用，`Esc` 取消；
-4. 选择结果写入 `config.ini`，重启后保持。
+4. 选择结果只影响当前显示模式，写入 `config.ini`，重启后保持；
+5. 三种模式可分别选择不同 LOGO；登录页始终固定 `Login.png`。
 
 自定义图片要求：
 
@@ -565,19 +579,23 @@ make clean && make iso DEV=0
 
 | 文件 | 内容 |
 | --- | --- |
-| `/data/tda/config.ini` | 设备信息、显示开关、安全策略、密码哈希、LOGO 选择 |
+| `/data/tda/config.ini` | 设备信息、安全策略、密码哈希、三种显示模式的 LOGO/文字/布局 |
 | `/data/tda/admin.log` | 操作日志（超过 512 KB 轮转为 `admin.log.1`） |
-| `/data/tda/logo.png` | 当前自定义警示 LOGO |
 | `/data/tda/logo/` | 自定义 LOGO 候选目录 |
+| `/data/tda/mode-*.png` | 各模式复制的自定义 LOGO |
+| `/data/tda/custom-layout.ini` | 自定义布局导入/导出文件（按 E/I 生成/读取） |
 | `/data/tda/install.log` | 最近一次硬盘安装日志 |
 
 未检测到 `TDA-DATA` 时使用 `/run/tda/` 内存目录，修改在重启/断电后丢失，警示页
-底部会显示持久化不可用提示。
+左上角会显示持久化不可用提示。
 
 配置模板见 [`config/config.ini.example`](config/config.ini.example)；完整字段说明
 见 [docs/03-config-and-logo.md](docs/03-config-and-logo.md)。`[security]` 中的
 `shortcut`、`poweroff_shortcut`、`reboot_shortcut` 分别对应管理、警示页关机和
-警示页重启快捷键，默认 `F2` / `F8` / `F6`，三者必须互不相同。
+警示页重启快捷键，默认 `F2` / `F8` / `F6`，三者必须互不相同。`[warning] mode`
+选择 `disabled` / `compliance` / `custom`，`[mode_disabled]`、`[mode_compliance]`、
+`[mode_custom]` 保存各模式文字和 LOGO，`[layout]` 保存自定义模式的 16 个元素
+上限内的布局。
 
 ---
 
@@ -621,19 +639,19 @@ make clean && make iso DEV=0
 
 - Release 页面：<https://github.com/hackliu/TDA-OS/releases/latest>
 - 资产：
-  - `tda-os-1.1.2-x86_64.iso`
-  - `tda-os-1.1.2-x86_64.iso.sha256`
+  - `tda-os-1.2.0-x86_64.iso`
+  - `tda-os-1.2.0-x86_64.iso.sha256`
 
 校验：
 
 ```bash
-sha256sum -c tda-os-1.1.2-x86_64.iso.sha256
+sha256sum -c tda-os-1.2.0-x86_64.iso.sha256
 ```
 
 写入 U 盘（**会清空目标盘**）：
 
 ```bash
-sudo dd if=tda-os-1.1.2-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
+sudo dd if=tda-os-1.2.0-x86_64.iso of=/dev/sdX bs=4M conv=fsync,notrunc status=progress
 ```
 
 或使用仓库脚本（自动创建持久化分区）：
@@ -665,11 +683,12 @@ sudo deploy/deploy-usb.sh /dev/sdX
 - 是否被其他系统挂载/占用；
 - 安装到硬盘时 p3 是否被删除或重新格式化。
 
-### Q4：GB 模式下为什么看不到设备信息和标题？
+### Q4：合规声明模式下为什么看不到设备信息和标题？
 
-这是设计行为。`GB.png` 模式是合规声明模式，只显示 GB LOGO、GB 46864-2025
-声明和右下角快捷键提示，避免把设备归属信息混入送检页面。按 `F2` 仍可进入
-管理界面；按 `F8`/`F6` 仍会弹出关机/重启二次确认。
+这是该模式的设计行为。合规声明模式只显示 LOGO、GB 46864-2025 声明和右下角
+快捷键提示，避免把设备归属信息混入送检页面。按 `F2` 仍可进入管理界面；按
+`F8`/`F6` 仍会弹出关机/重启二次确认。需要完整信息时切换到“本机禁用模式”；
+需要特殊版式时使用“用户自定义模式”。
 
 ### Q5：Secure Boot 开启无法启动？
 
@@ -696,13 +715,16 @@ VMware 版本、控制器类型和 `install.log` 提交 Issue。
 ### Q9：如何升级？
 
 保留 p3（`TDA-DATA`）不动，替换 ISO/引导文件并重新安装 p1/p2；或直接启动新
-ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
+ISO 使用。升级前备份 `tda/config.ini`、`tda/custom-layout.ini`、`tda/logo/` 和 `tda/mode-*`。
 重装会重建 GPT，必须先备份 p3。
 
-### Q10：能否修改开机警示文案？
+### Q10：能否修改开机警示文案和布局？
 
-当前版本的开机警示标题、GB 声明文案和“关于”佐证信息是编译进镜像的，管理界面
-不提供修改入口，以避免被普通使用者篡改。需要定制时修改 `src/ui.c` 并重新构建。
+可以。v1.2.0 起，管理员可在“显示模式”页分别修改三种模式的 LOGO、标题、
+声明、字段标签、快捷键提示、系统名称、空值占位和底部说明；用户自定义模式还
+提供可视化布局编辑器，可增删元素并设置位置、尺寸、字号、对齐、颜色、行距、
+换行和中英文文本。修改需要先通过密码登录，并立即写入 `TDA-DATA:/tda/config.ini`。
+“关于”页的只读佐证信息仍编译在镜像中，不提供修改入口。
 
 ### Q11：警示页的关机/重启快捷键是什么？如何取消？
 
@@ -713,7 +735,8 @@ ISO 使用。升级前备份 `tda/config.ini`、`tda/logo.png`、`tda/logo/`。
 - 30 秒内无操作：自动取消，不做任何操作。
 
 快捷键可在“安全设置”中分别修改，按 `R` 恢复默认 `F2` / `F8` / `F6`。三个
-快捷键必须互不相同。GB 声明模式仍显示右下角快捷键提示，快捷键功能不变。
+快捷键必须互不相同。三种显示模式都保留右下角快捷键提示（可按模式配置），
+快捷键功能和二次确认不变。
 
 ### Q12：Caps Lock 为什么没有反应？密码区分大小写吗？
 
@@ -738,27 +761,33 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 ## 16. 验收测试清单
 
-当前 v1.1.2 已完成（QEMU）：
+当前 v1.2.0 已完成（QEMU）：
 
 - [x] BIOS 光盘启动进入警示页；
 - [x] UEFI 光盘启动进入警示页；
-- [x] BIOS U 盘启动、UEFI U 盘启动；
+- [x] BIOS U 盘启动、UEFI U 盘启动（1 GiB DD 等价镜像）；
 - [x] Rufus DD 等价布局：1 GiB U 盘镜像（ISO 写入偏移 0）BIOS 启动；
 - [x] Rufus DD 等价布局：1 GiB U 盘镜像（GPT ESP）UEFI 启动；
 - [x] Rufus 扫描逻辑：镜像不含 `efi*.img`/`/EFI/BOOT/*.efi`/`i386-pc` 标记，
       自动按 DD 模式写入，不进入 ISO Image 模式；
-- [x] 默认 `Logo.png` 完整警示页；
-- [x] `GB.png` 仅显示 GB LOGO、46864-2025 声明和右下角快捷键提示；
-- [x] `Login.png` 警示页完整模式；登录页固定 `Login.png`；
-- [x] 三种 LOGO 选择持久化、即时刷新、异常回退；
+- [x] 默认本机禁用模式完整显示标题、字段、底部说明、快捷键提示和 `TDA-OS`；
+- [x] 管理界面切换三种模式，切换需二次确认，确认后立即生效；
+- [x] 合规声明模式仅显示 LOGO、46864-2025 声明和右下角快捷键提示；
+- [x] 用户自定义模式可增删/显示隐藏元素，调整位置、尺寸、字号、对齐、颜色、
+      行距、换行和中英文文本，实时预览并保存；
+- [x] 三种模式分别保存 LOGO 和文字，重启后保持；
+- [x] 合规声明编辑出现风险提示，声明可一键恢复默认；
+- [x] 自定义布局可导出、恢复默认并重新导入；
+- [x] 配置异常/LOGO 损坏回退到对应模式默认值；
+- [x] 登录页固定 `Login.png`；
 - [x] `F2` + `cesi@1234` 进入管理界面；
 - [x] Caps Lock 开启时输入大写、关闭时小写，登录密码按大小写校验；
 - [x] Shift 临时反向大小写；登录页/密码修改框显示 Caps Lock 状态；
 - [x] 中文输入法激活时大写字母直接输入，小写拼音和候选词选择不受影响；
 - [x] 警示页 `F8`/`F6` 弹出 30 秒倒计时确认，确认执行、Esc 取消、超时不执行；
 - [x] 警示页右下角显示 `关机 F8 / 重启 F6` 与 `TDA-OS`，不遮挡主内容；
-- [x] GB 声明模式仅显示 GB LOGO、声明和右下角快捷键提示，不显示系统名称与设备信息；
-      此时 `F2`/`F8`/`F6` 仍然有效；
+- [x] 三种模式下 `F2`/`F8`/`F6` 均有效，关机/重启均弹出二次确认；
+- [x] 自定义模式布局改动写入 `config.ini`，重启后保持；
 - [x] 安全设置可修改三个快捷键、`R` 恢复默认，重启后保持；
 - [x] “关于”页关机二次确认，取消不执行；确认后保存配置并安全关机；
 - [x] 修改设备信息/密码/快捷键/自动锁定并持久化；
@@ -786,6 +815,7 @@ Rufus 的 ISO 模式会用自己的 GRUB 核心重建引导，跨 GRUB 版本时
 
 | 版本 | 日期 | 内容 |
 | --- | --- | --- |
+| v1.2.0 | 2026-12-06 | 新增三种显示模式（本机禁用/合规声明/用户自定义）；按模式配置 LOGO、文字、字段标签和显示开关；自定义可视化布局编辑器、实时预览、导入导出、恢复默认；合规风险提示和一键恢复声明 |
 | v1.1.2 | 2026-12-06 | GB 声明模式明确只显示 GB LOGO、声明和右下角快捷键提示；隐藏系统名称、设备信息和其他文字；快捷键仍全局生效 |
 | v1.1.1 | 2026-12-06 | ISO 改为 Rufus DD 兼容布局；U 盘在 BIOS/Legacy 与 UEFI 下均可启动；`deploy-usb.sh` 自动选择最新 ISO |
 | v1.1.0 | 2026-12-06 | Caps Lock/指示灯、中文输入法配合；警示页 F8 关机/F6 重启二次确认与右下角提示；关于页安全关机；快捷键可配置与恢复默认 |
@@ -828,15 +858,23 @@ login) opens a password-protected administration UI.
 
 Key features:
 
-- Three built-in logos: default `Logo.png`, GB 46864-2025 declaration mode
-  `GB.png` (only the logo, the declaration and the bottom-right shortcut hint
-  are shown), and `Login.png` (warning-page full mode and fixed login-page logo).
+- Three independently configurable warning-page modes: **device disabled**
+  (full title, fields, footer, shortcut hint and system name), **compliance
+  declaration** (logo, GB 46864-2025 declaration and bottom-right shortcut hint
+  only), and **custom layout** (add/remove/reorder-free elements with position,
+  size, font, alignment, colour, spacing, wrapping, Chinese/English text and
+  live preview). Each mode stores its own logo and text; mode switching requires
+  confirmation and survives reboot.
+- Built-in logos `Logo.png`, `GB.png` and `Login.png`; the login page always uses
+  `Login.png`. Custom layout import/export uses `TDA-DATA:/tda/custom-layout.ini`.
+- Compliance declaration edits show a risk warning and can be reset to the
+  built-in wording with one key.
 - Full Caps Lock support with keyboard LED synchronisation, Shift inversion,
   case-sensitive passwords, and on-screen Caps Lock hints.
 - Warning-page power-off (`F8`) and restart (`F6`) hotkeys with a 30-second
   confirmation countdown; the bottom-right corner shows the configured
-  shortcuts and `TDA-OS` (in GB declaration mode only the shortcut hint is
-  shown; the hotkeys remain active).
+  shortcuts and system name in the disabled mode (in compliance mode only the
+  shortcut hint is shown; the hotkeys remain active in every mode).
 - About-page “Power off” action with confirmation, configuration save, safe
   ACPI shutdown, and explicit failure reporting.
 - Persistent FAT32 `TDA-DATA` partition for device info, PBKDF2 password hash,
